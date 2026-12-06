@@ -15,3 +15,4 @@ if (base58Decode("11111111111111111111111111111111")!.length !== 32) { fail++; c
 if (!isBaseUnitAmount("1") || isBaseUnitAmount("0") || isBaseUnitAmount("18446744073709551616") || isBaseUnitAmount("1e9")) { fail++; console.log("FAIL amount"); }
 if (intInRange("5", 1, 10) !== 5 || intInRange("11", 1, 10) !== null || intInRange("-1", 0, 10) !== null) { fail++; console.log("FAIL int"); }
 console.log(fail === 0 ? "validate: all passed" : `validate: ${fail} failed`);
+if (fail > 0) process.exit(1);

@@ -1,12 +1,28 @@
 import { useState, type FormEvent } from "react";
 import { isPubkey } from "../worker/validate";
-import { fetchHoldings, fetchTokenAccounts, LAMPORTS_PER_SOL, type Holding, type TokenAccount } from "./api";
+import {
+  fetchHoldings,
+  fetchMintSupplies,
+  fetchTokenAccounts,
+  LAMPORTS_PER_SOL,
+  type Holding,
+  type TokenAccount,
+} from "./api";
+import { splitByScope } from "./scope";
 
 type State =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "done"; accounts: TokenAccount[]; holdings: Holding[]; holdingsError: string | null };
+  | {
+      status: "done";
+      /** Fungible token accounts only; NFTs are out of scope. */
+      accounts: TokenAccount[];
+      nftCount: number;
+      /** CoinGecko holdings for fungible mints only. */
+      holdings: Holding[];
+      holdingsError: string | null;
+    };
 
 const sol = (lamports: number) => (lamports / LAMPORTS_PER_SOL).toFixed(4);
 const usd = (n: number | null) =>
@@ -30,10 +46,19 @@ export default function App() {
     try {
       const [accounts, holdings] = await Promise.allSettled([fetchTokenAccounts(owner), fetchHoldings(owner)]);
       if (accounts.status === "rejected") throw accounts.reason;
+
+      // Only 0-decimal mints can be NFTs, so only those need a supply lookup.
+      // If the lookup fails, splitByScope falls back to the account's own balance.
+      const zeroDecimalMints = [...new Set(accounts.value.filter((a) => a.decimals === 0).map((a) => a.mint))];
+      const supplies = await fetchMintSupplies(zeroDecimalMints).catch(() => new Map<string, string>());
+      const { fungible, nfts } = splitByScope(accounts.value, supplies);
+      const nftMints = new Set(nfts.map((a) => a.mint));
+
       setState({
         status: "done",
-        accounts: accounts.value,
-        holdings: holdings.status === "fulfilled" ? holdings.value : [],
+        accounts: fungible,
+        nftCount: nfts.length,
+        holdings: holdings.status === "fulfilled" ? holdings.value.filter((h) => !nftMints.has(h.address)) : [],
         holdingsError: holdings.status === "rejected" ? String(holdings.reason?.message ?? holdings.reason) : null,
       });
     } catch (err) {
@@ -49,8 +74,8 @@ export default function App() {
       </header>
 
       <p>
-        Paste any Solana wallet address to see which tokens in it are dead, the evidence for each verdict, and how much
-        SOL is locked in its token accounts. Read-only: nothing to connect, nothing to sign. We never ask for a seed
+        Paste any Solana wallet address to see which fungible tokens in it are dead, the evidence for each verdict, and
+        how much SOL is locked in their token accounts. Read-only: nothing to connect, nothing to sign. We never ask for a seed
         phrase.
       </p>
 
@@ -85,7 +110,7 @@ export default function App() {
   );
 }
 
-function Results({ accounts, holdings, holdingsError }: Extract<State, { status: "done" }>) {
+function Results({ accounts, nftCount, holdings, holdingsError }: Extract<State, { status: "done" }>) {
   const empty = accounts.filter((a) => a.amountRaw === "0" && !a.frozen);
   const lockedInEmpty = empty.reduce((sum, a) => sum + a.lamports, 0);
   const lockedTotal = accounts.reduce((sum, a) => sum + a.lamports, 0);
@@ -97,15 +122,15 @@ function Results({ accounts, holdings, holdingsError }: Extract<State, { status:
       <h2>Token accounts</h2>
       <ul className="stats">
         <li>
-          <strong>{accounts.length}</strong> token accounts ({accounts.filter((a) => a.program === "token-2022").length}{" "}
-          Token-2022)
+          <strong>{accounts.length}</strong> fungible token accounts (
+          {accounts.filter((a) => a.program === "token-2022").length} Token-2022)
         </li>
         <li>
           <strong>{empty.length}</strong> empty, holding <strong>{sol(lockedInEmpty)} SOL</strong> in deposits that
           closing them would return
         </li>
         <li>
-          <strong>{sol(lockedTotal)} SOL</strong> locked across all token accounts
+          <strong>{sol(lockedTotal)} SOL</strong> locked across these accounts
         </li>
         {frozen > 0 && (
           <li>
@@ -113,6 +138,11 @@ function Results({ accounts, holdings, holdingsError }: Extract<State, { status:
           </li>
         )}
       </ul>
+      {nftCount > 0 && (
+        <p className="muted">
+          {nftCount} NFT{nftCount === 1 ? "" : "s"} not shown. longtail covers fungible tokens only.
+        </p>
+      )}
 
       <h2>Holdings CoinGecko can see</h2>
       {holdingsError ? (
@@ -120,7 +150,7 @@ function Results({ accounts, holdings, holdingsError }: Extract<State, { status:
       ) : (
         <>
           <p className="muted">
-            {holdings.length} tokens with a balance, {listed} of them listed coins on CoinGecko.
+            {holdings.length} fungible tokens, {listed} of them listed coins on CoinGecko.
           </p>
           <table>
             <thead>
@@ -144,6 +174,7 @@ function Results({ accounts, holdings, holdingsError }: Extract<State, { status:
               ))}
             </tbody>
           </table>
+          <p className="muted">Data provided by CoinGecko</p>
         </>
       )}
     </section>

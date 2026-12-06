@@ -9,6 +9,7 @@ export interface TokenAccount {
   mint: string;
   program: "token" | "token-2022";
   amountRaw: string;
+  decimals: number;
   lamports: number;
   frozen: boolean;
 }
@@ -61,6 +62,7 @@ export async function fetchTokenAccounts(owner: string): Promise<TokenAccount[]>
         mint: info.mint,
         program,
         amountRaw: info.tokenAmount.amount,
+        decimals: info.tokenAmount.decimals,
         lamports: a.account.lamports,
         frozen: info.state === "frozen",
       } satisfies TokenAccount;
@@ -72,8 +74,52 @@ interface RpcTokenAccount {
   pubkey: string;
   account: {
     lamports: number;
-    data: { parsed: { info: { mint: string; state: string; tokenAmount: { amount: string } } } };
+    data: { parsed: { info: { mint: string; state: string; tokenAmount: { amount: string; decimals: number } } } };
   };
+}
+
+const KEYS_PER_CALL = 100; // getMultipleAccounts limit
+const CALLS_PER_BATCH = 5; // keeps each request well under the proxy's 64KB body cap
+
+/**
+ * Total supply of each mint, read from chain. Used to tell NFTs (0 decimals,
+ * supply of exactly 1) from fungible tokens. Mints the RPC doesn't return are
+ * left out of the map.
+ */
+export async function fetchMintSupplies(mints: string[]): Promise<Map<string, string>> {
+  const supplies = new Map<string, string>();
+  const chunks: string[][] = [];
+  for (let i = 0; i < mints.length; i += KEYS_PER_CALL) chunks.push(mints.slice(i, i + KEYS_PER_CALL));
+
+  for (let i = 0; i < chunks.length; i += CALLS_PER_BATCH) {
+    const group = chunks.slice(i, i + CALLS_PER_BATCH);
+    const results = (await getJson("/api/rpc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(
+        group.map((keys, j) => ({
+          jsonrpc: "2.0",
+          id: j,
+          method: "getMultipleAccounts",
+          params: [keys, { encoding: "jsonParsed", commitment: "confirmed" }],
+        })),
+      ),
+    })) as Array<{ id: number; result?: { value: Array<RpcMintAccount | null> }; error?: { message: string } }>;
+
+    for (const r of results) {
+      if (r.error) throw new Error(r.error.message);
+      const keys = group[r.id] ?? [];
+      (r.result?.value ?? []).forEach((acct, k) => {
+        const supply = acct?.data?.parsed?.info?.supply;
+        if (typeof supply === "string" && keys[k]) supplies.set(keys[k], supply);
+      });
+    }
+  }
+  return supplies;
+}
+
+interface RpcMintAccount {
+  data?: { parsed?: { info?: { supply?: string } } };
 }
 
 const BALANCES_PER_PAGE = 100;

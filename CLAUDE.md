@@ -6,6 +6,8 @@ Solana wallet cleaner for the CoinGecko × Superteam hackathon (deadline 15 Dec 
 - `worker/`: the proxy. Holds COINGECKO_API_KEY, JUPITER_API_KEY, SOLANA_RPC_URL.
 - `docs/DEPLOY.md`: one-time setup runbook.
 
+Scope: fungible tokens only. NFTs (mint with 0 decimals and supply 1, see `src/scope.ts`) are counted and set aside, never classified or cleaned up.
+
 ## Commands
 
 - `npm run dev`: local dev, reads `.env`.

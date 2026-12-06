@@ -10,7 +10,7 @@
     "deploy": "npm run build && wrangler deploy",
     "cf-typegen": "wrangler types",
     "check": "npm test && tsc -b && vite build && wrangler deploy --dry-run",
-    "test": "node --experimental-strip-types tests/validate.test.ts"
+    "test": "node --experimental-strip-types tests/validate.test.ts && node --experimental-strip-types tests/scope.test.ts"
   },
   "dependencies": {
     "react": "^19.3.1",
