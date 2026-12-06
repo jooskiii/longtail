@@ -1,4 +1,4 @@
-# Rug Removal (working title)
+# longtail
 
 Find the dead tokens in a Solana wallet, see the evidence for each verdict, and get the locked SOL back.
 

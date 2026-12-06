@@ -44,7 +44,7 @@ export default function App() {
   return (
     <main>
       <header>
-        <h1>Rug Removal</h1>
+        <h1>longtail</h1>
         <p className="tag">working title · built for the CoinGecko × Superteam Long Tail hackathon</p>
       </header>
 

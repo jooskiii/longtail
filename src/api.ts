@@ -76,12 +76,27 @@ interface RpcTokenAccount {
   };
 }
 
-/** CoinGecko's view of the wallet: prices, values, pool reserves, listed-coin ids. */
+const BALANCES_PER_PAGE = 100;
+const MAX_BALANCE_PAGES = 50; // matches the proxy's page limit
+
+/**
+ * CoinGecko's view of the wallet: prices, values, pool reserves, listed-coin ids.
+ * The endpoint returns 100 holdings per page with `total_holdings` alongside;
+ * keep reading pages until a short page or the total is reached.
+ */
 export async function fetchHoldings(owner: string): Promise<Holding[]> {
-  const body = (await getJson(`/api/wallet/${owner}/balances`)) as {
-    data?: { attributes?: { balances?: Array<Record<string, unknown>> } };
-  };
-  return (body.data?.attributes?.balances ?? [])
+  const balances: Array<Record<string, unknown>> = [];
+  for (let page = 1; page <= MAX_BALANCE_PAGES; page++) {
+    const body = (await getJson(`/api/wallet/${owner}/balances?page=${page}`)) as {
+      data?: { attributes?: { total_holdings?: number; balances?: Array<Record<string, unknown>> } };
+    };
+    const attrs = body.data?.attributes;
+    const batch = attrs?.balances ?? [];
+    balances.push(...batch);
+    const total = typeof attrs?.total_holdings === "number" ? attrs.total_holdings : Infinity;
+    if (batch.length < BALANCES_PER_PAGE || balances.length >= total) break;
+  }
+  return balances
     .filter((b) => b.token_type !== "native")
     .map((b) => ({
       address: String(b.address ?? ""),
