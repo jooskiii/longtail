@@ -16,7 +16,7 @@ _Add 2–4 screenshots or GIFs here before submitting._
 
 ## What it does
 
-1. **Scan any address (read-only).** No wallet connection needed. Lists every fungible token account, empty ones included, with the SOL deposit each one holds. NFTs (0 decimals, supply of 1) are counted and set aside: longtail covers fungible tokens only.
+1. **Scan any address (read-only).** No wallet connection needed. Lists every fungible token account, empty ones included, with the SOL deposit each one holds. NFTs (0 decimals, supply of 1) and 0-decimal collectibles CoinGecko has no data on are counted and set aside: longtail covers fungible tokens only.
 2. **Verdict per token** _(in progress)_. Each token is classed as Keep, Dead (sellable), Dead (unsellable), Empty, Not classified or Hazard. A token is only called Dead with positive evidence from several independent CoinGecko signals. Missing data never counts as evidence.
 3. **Autopsy on demand** _(in progress)_. Expand a row to see the evidence: when it launched, its peak and drawdown, liquidity history, holder count over time, the last real trade, security flags and your own PnL. Every number cites its source and timestamp.
 4. **Reclassify** _(in progress)_. Move any token to Keep; kept tokens are never offered for cleanup.

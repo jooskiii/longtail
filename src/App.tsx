@@ -19,6 +19,8 @@ type State =
       /** Fungible token accounts only; NFTs are out of scope. */
       accounts: TokenAccount[];
       nftCount: number;
+      /** 0-decimal tokens with supply > 1 that CoinGecko has no data on. */
+      collectibleCount: number;
       /** CoinGecko holdings for fungible mints only. */
       holdings: Holding[];
       holdingsError: string | null;
@@ -47,18 +49,31 @@ export default function App() {
       const [accounts, holdings] = await Promise.allSettled([fetchTokenAccounts(owner), fetchHoldings(owner)]);
       if (accounts.status === "rejected") throw accounts.reason;
 
-      // Only 0-decimal mints can be NFTs, so only those need a supply lookup.
+      // Only 0-decimal mints can be NFTs or collectibles, so only those need a supply lookup.
       // If the lookup fails, splitByScope falls back to the account's own balance.
       const zeroDecimalMints = [...new Set(accounts.value.filter((a) => a.decimals === 0).map((a) => a.mint))];
       const supplies = await fetchMintSupplies(zeroDecimalMints).catch(() => new Map<string, string>());
-      const { fungible, nfts } = splitByScope(accounts.value, supplies);
-      const nftMints = new Set(nfts.map((a) => a.mint));
+
+      // Mints CoinGecko returned anything for. null when CoinGecko couldn't be reached,
+      // in which case 0-decimal tokens with supply > 1 stay in scope rather than being hidden.
+      const coingeckoKnown =
+        holdings.status === "fulfilled"
+          ? new Set(
+              holdings.value
+                .filter((h) => h.name || h.symbol || h.coingeckoId || h.valueUsd !== null || h.reserveUsd !== null)
+                .map((h) => h.address),
+            )
+          : null;
+
+      const { fungible, nft, collectible } = splitByScope(accounts.value, supplies, coingeckoKnown);
+      const inScope = new Set(fungible.map((a) => a.mint));
 
       setState({
         status: "done",
         accounts: fungible,
-        nftCount: nfts.length,
-        holdings: holdings.status === "fulfilled" ? holdings.value.filter((h) => !nftMints.has(h.address)) : [],
+        nftCount: nft.length,
+        collectibleCount: collectible.length,
+        holdings: holdings.status === "fulfilled" ? holdings.value.filter((h) => inScope.has(h.address)) : [],
         holdingsError: holdings.status === "rejected" ? String(holdings.reason?.message ?? holdings.reason) : null,
       });
     } catch (err) {
@@ -110,7 +125,7 @@ export default function App() {
   );
 }
 
-function Results({ accounts, nftCount, holdings, holdingsError }: Extract<State, { status: "done" }>) {
+function Results({ accounts, nftCount, collectibleCount, holdings, holdingsError }: Extract<State, { status: "done" }>) {
   const empty = accounts.filter((a) => a.amountRaw === "0" && !a.frozen);
   const lockedInEmpty = empty.reduce((sum, a) => sum + a.lamports, 0);
   const lockedTotal = accounts.reduce((sum, a) => sum + a.lamports, 0);
@@ -138,9 +153,12 @@ function Results({ accounts, nftCount, holdings, holdingsError }: Extract<State,
           </li>
         )}
       </ul>
-      {nftCount > 0 && (
+      {nftCount + collectibleCount > 0 && (
         <p className="muted">
-          {nftCount} NFT{nftCount === 1 ? "" : "s"} not shown. longtail covers fungible tokens only.
+          Not shown: {nftCount} NFT{nftCount === 1 ? "" : "s"}
+          {collectibleCount > 0 &&
+            ` and ${collectibleCount} collectible${collectibleCount === 1 ? "" : "s"} (no decimals, no CoinGecko data)`}
+          . longtail covers fungible tokens only.
         </p>
       )}
 
