@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.wrangler/
+*.tsbuildinfo
+
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*

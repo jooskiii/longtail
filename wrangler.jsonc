@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "longtail",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    // The React app is served as static files; only /api/* runs the Worker.
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Per-IP limits on the proxy so nobody can burn through your API quotas.
+  // period must be 10 or 60 seconds. namespace_id just has to be unique in your account.
+  "ratelimits": [
+    { "name": "API_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "SWAP_LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
+  ],
+  "observability": { "enabled": true },
+  // Uncomment once Cloudflare emails that jooski.fun is active (see docs/DEPLOY.md):
+  // "routes": [{ "pattern": "longtail.jooski.fun", "custom_domain": true }],
+  // Secrets (set with `npx wrangler secret put NAME`, never in this file):
+  //   COINGECKO_API_KEY, JUPITER_API_KEY, SOLANA_RPC_URL
+}
