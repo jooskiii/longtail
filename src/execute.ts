@@ -158,6 +158,7 @@ const stage = el("p", { className: "muted" });
 const summary = el("div");
 const checkAllBtn = el("button", { textContent: "Check in Phantom: all at once", disabled: true });
 const checkEachBtn = el("button", { textContent: "Check in Phantom: one at a time", disabled: true });
+const ladderBtn = el("button", { textContent: "Check in Phantom: batch sizes", disabled: true });
 const checkStatus = el("div");
 const probeMethod = el("select");
 probeMethod.append(
@@ -200,6 +201,7 @@ realBox.append(
   }),
   checkAllBtn,
   checkEachBtn,
+  ladderBtn,
   checkStatus,
   el("h3", { textContent: "Probe: which ingredient sets off the warning" }),
   el("p", {
@@ -332,6 +334,7 @@ prepBtn.onclick = async () => {
   approveBtn.disabled = ok.length === 0;
   checkAllBtn.disabled = ok.length === 0;
   probeBtn.disabled = ok.length === 0;
+  ladderBtn.disabled = ok.length === 0;
   checkEachBtn.disabled = ok.length === 0;
   prepBtn.disabled = false;
   say(stage, "Ready. Check the list, then approve.");
@@ -343,7 +346,7 @@ const checks: Array<Record<string, unknown>> = [];
 results.checks = checks;
 const WARNINGS = ["Red: could be malicious", "Failed to simulate", "Yellow only: domain is new", "No warning"];
 const busy = (on: boolean) => {
-  for (const b of [checkAllBtn, checkEachBtn, probeBtn, approveBtn, prepBtn]) b.disabled = on;
+  for (const b of [checkAllBtn, checkEachBtn, ladderBtn, probeBtn, approveBtn, prepBtn]) b.disabled = on;
 };
 
 /** Ask the user a question on the page; resolves with the button they press. */
@@ -428,6 +431,70 @@ checkEachBtn.onclick = async () => {
   }
   const red = each.filter((r) => r.warning === WARNINGS[0]).length;
   say(checkStatus, `Checked ${each.length}. Red warning on ${red}.`);
+  busy(false);
+  renderResults();
+};
+
+/** Do-nothing transactions like the stress test's; a unique price keeps each one distinct. */
+function emptyTxs(owner: PublicKey, blockhash: string, n: number): VersionedTransaction[] {
+  return Array.from(
+    { length: n },
+    (_, i) =>
+      new VersionedTransaction(
+        new TransactionMessage({
+          payerKey: owner,
+          recentBlockhash: blockhash,
+          instructions: [computeUnitLimitIx(1_000), computeUnitPriceIx(BigInt(i + 1))],
+        }).compileToV0Message(),
+      ),
+  );
+}
+
+/**
+ * 7 Dec: 20 capped transactions (all under 950 bytes) were flagged together,
+ * though transactions that size are clean alone. Step the batch size up, sign
+ * only, to find how many real transactions Phantom accepts in one approval.
+ */
+ladderBtn.onclick = async () => {
+  if (!provider || !wallet || !plan) return;
+  busy(true);
+  const all = approvalBatches(plan).flat();
+  const steps: Array<{ label: string; n: number; empty?: boolean }> = [
+    { label: "20 empty transactions", n: 20, empty: true },
+    ...[1, 2, 4, 8, 12, 16].filter((n) => n <= all.length).map((n) => ({ label: `first ${n} real transaction${n > 1 ? "s" : ""}`, n })),
+  ];
+  const run: Record<string, unknown> = { mode: "batch sizes", startedAt: new Date().toISOString(), each: [] as unknown[] };
+  checks.push(run);
+  const each = run.each as Array<Record<string, unknown>>;
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    say(checkStatus, `Step ${i + 1} of ${steps.length}: building ${st.label}…`);
+    const row: Record<string, unknown> = { step: st.label };
+    each.push(row);
+    let txs: VersionedTransaction[];
+    if (st.empty) {
+      txs = emptyTxs(wallet, await latestBlockhash(), st.n);
+    } else {
+      const fb = await finalTransactions(wallet, all.slice(0, st.n));
+      txs = fb.ready.map((f) => f.tx);
+      row.dropped = fb.dropped.length;
+      row.maxBytes = Math.max(...fb.ready.map((f) => f.packed.bytes));
+    }
+    row.transactions = txs.length;
+    say(checkStatus, `Step ${i + 1} of ${steps.length}: Phantom is asking to sign ${st.label}. Note the warning, then press Cancel.`);
+    try {
+      await provider.signAllTransactions(txs);
+      row.outcome = "signed, discarded, nothing sent";
+    } catch (e) {
+      Object.assign(row, errInfo(e));
+    }
+    say(checkStatus, "");
+    const answer = await ask(checkStatus, `Step ${i + 1} of ${steps.length} (${st.label}): which warning?`, [...WARNINGS, "Stop"]);
+    if (answer === "Stop") break;
+    row.warning = answer;
+    renderResults();
+  }
+  say(checkStatus, `Batch sizes: ${each.filter((r) => r.warning).length} steps recorded.`);
   busy(false);
   renderResults();
 };
