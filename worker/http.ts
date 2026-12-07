@@ -44,8 +44,17 @@ export async function cached(
   if (fresh.status !== 200) return fresh;
   const headers = new Headers(fresh.headers);
   headers.set("cache-control", `public, max-age=${ttlSeconds}`);
-  const [forClient, forCache] = fresh.body ? fresh.body.tee() : [null, null];
-  ctx.waitUntil(cache.put(key, new Response(forCache, { status: 200, headers })));
-  headers.set("x-cache", "MISS");
-  return new Response(forClient, { status: 200, headers });
+  // Buffer the body (API responses here are small JSON) so the cache write can be
+  // awaited and a failure reported, instead of vanishing inside waitUntil.
+  const body = await fresh.arrayBuffer();
+  let putError: string | null = null;
+  try {
+    await cache.put(key, new Response(body, { status: 200, headers }));
+  } catch (err) {
+    putError = err instanceof Error ? err.message.slice(0, 120) : "unknown";
+  }
+  void ctx;
+  headers.set("x-cache", putError ? "MISS (store failed)" : "MISS");
+  if (putError) headers.set("x-cache-error", putError);
+  return new Response(body, { status: 200, headers });
 }
