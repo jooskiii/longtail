@@ -4,7 +4,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./tx/instructions";
 import { fetchSellBuild, type BuildResult } from "./tx/jupiter";
-import { compile, pack, type Item } from "./tx/pack";
+import { compile, pack, type Item, type SellItem } from "./tx/pack";
 import { latestBlockhash, simulate } from "./tx/simulate";
 
 interface Holding {
@@ -96,11 +96,37 @@ function itemsFor(sellMints: string[], burnMints: string[], labels: Record<strin
   return { items, skipped };
 }
 
-/** Pack, then simulate each packed transaction. */
+/**
+ * Pass 1 (probe): simulate each packed transaction with sold accounts left open,
+ * and read what each sale leaves behind. Pass 2: repack with a burn for any
+ * leftover, then simulate the final transactions.
+ */
 async function run(sellMints: string[], burnMints: string[], labels: Record<string, string> = {}) {
   if (!owner) throw new Error("loadAccounts first");
   const blockhash = await latestBlockhash();
   const { items, skipped } = itemsFor(sellMints, burnMints, labels);
+
+  const probe = pack(items, owner, blockhash);
+  const leftovers: Array<{ label: string; remainder: string }> = [];
+  const probeFailures: Array<{ items: string[]; err: unknown }> = [];
+  for (const p of probe.packed) {
+    const sells = p.items.filter((i): i is SellItem => i.kind === "sell");
+    const open = compile(p.items, owner, blockhash, { closeSold: false });
+    if (!open) continue;
+    const sim = await simulate(open.message, sells.map((s) => s.account.toBase58()));
+    if (!sim.ok) {
+      probeFailures.push({ items: p.items.map((i) => i.label), err: sim.err });
+      continue;
+    }
+    for (const s of sells) {
+      const left = BigInt(sim.after[s.account.toBase58()] ?? "0");
+      if (left > 0n) {
+        s.remainder = left;
+        leftovers.push({ label: s.label, remainder: left.toString() });
+      }
+    }
+  }
+
   const { packed, tooBig } = pack(items, owner, blockhash);
   const transactions = [];
   for (const p of packed) {
@@ -118,6 +144,8 @@ async function run(sellMints: string[], burnMints: string[], labels: Record<stri
   }
   return {
     transactions,
+    leftovers,
+    probeFailures,
     tooBig: tooBig.map((i) => i.label),
     skipped,
     expectedLamports: items.reduce((s, i) => s + (i.kind === "sell" ? i.build.outLamports : 0n), 0n).toString(),

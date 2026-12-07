@@ -23,6 +23,8 @@ export interface SellItem {
   account: PublicKey; // the user's token account being emptied and closed
   program: PublicKey;
   build: SellBuild;
+  /** Tokens a pool left behind after the sale, found by simulation; burned before the close. */
+  remainder?: bigint;
 }
 
 export interface BurnItem {
@@ -49,9 +51,18 @@ const ixKey = (ix: TransactionInstruction) =>
 /**
  * Order inside one transaction:
  *   compute budget → every sale's setup (deduplicated, e.g. one wrapped-SOL account)
- *   → swaps → burns → close each emptied token account → sale cleanup (unwrap SOL once).
+ *   → swaps → burns (incl. any sale leftovers) → close each emptied token account
+ *   → sale cleanup (unwrap SOL once).
  */
-export function instructionsFor(items: Item[], owner: PublicKey, computeUnits: number, microLamports: bigint) {
+export interface CompileOptions {
+  computeUnits?: number;
+  microLamports?: bigint;
+  /** false = leave sold accounts open (used to probe what a sale leaves behind). */
+  closeSold?: boolean;
+}
+
+export function instructionsFor(items: Item[], owner: PublicKey, opts: CompileOptions = {}) {
+  const { computeUnits = MAX_COMPUTE_UNITS, microLamports = 1_000n, closeSold = true } = opts;
   const seen = new Set<string>();
   const dedupe = (list: TransactionInstruction[]) =>
     list.filter((ix) => {
@@ -68,7 +79,10 @@ export function instructionsFor(items: Item[], owner: PublicKey, computeUnits: n
     ...dedupe(sells.flatMap((s) => s.build.setup)),
     ...sells.map((s) => s.build.swap),
     ...burns.map((b) => burnIx(b.account, b.mint, owner, b.amount, b.program)),
-    ...items.map((i) => closeAccountIx(i.account, owner, i.program)),
+    ...sells
+      .filter((s) => closeSold && (s.remainder ?? 0n) > 0n)
+      .map((s) => burnIx(s.account, s.mint, owner, s.remainder!, s.program)),
+    ...items.filter((i) => closeSold || i.kind === "burn").map((i) => closeAccountIx(i.account, owner, i.program)),
     ...dedupe(sells.flatMap((s) => s.build.cleanup)),
   ];
 }
@@ -79,18 +93,12 @@ function tablesFor(items: Item[]): AddressLookupTableAccount[] {
   return [...byKey.values()];
 }
 
-export function compile(
-  items: Item[],
-  owner: PublicKey,
-  blockhash: string,
-  computeUnits = MAX_COMPUTE_UNITS,
-  microLamports = 1_000n,
-): Packed | null {
+export function compile(items: Item[], owner: PublicKey, blockhash: string, opts: CompileOptions = {}): Packed | null {
   try {
     const message = new TransactionMessage({
       payerKey: owner,
       recentBlockhash: blockhash,
-      instructions: instructionsFor(items, owner, computeUnits, microLamports),
+      instructions: instructionsFor(items, owner, opts),
     }).compileToV0Message(tablesFor(items));
     const bytes = new VersionedTransaction(message).serialize().length;
     const accounts =

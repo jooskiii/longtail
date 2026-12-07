@@ -7,9 +7,12 @@ export interface SimulationResult {
   err: unknown;
   unitsConsumed: number | null;
   logsTail: string[];
+  /** Token balance (base units) of each watched account after the transaction; null if closed or unknown. */
+  after: Record<string, string | null>;
 }
 
-export async function simulate(message: MessageV0): Promise<SimulationResult> {
+/** Simulate; optionally report the post-transaction token balance of `watch` accounts. */
+export async function simulate(message: MessageV0, watch: string[] = []): Promise<SimulationResult> {
   const tx = new VersionedTransaction(message); // unsigned: sigVerify is off below
   const res = await fetch("/api/rpc", {
     method: "POST",
@@ -20,17 +23,36 @@ export async function simulate(message: MessageV0): Promise<SimulationResult> {
       method: "simulateTransaction",
       params: [
         Buffer.from(tx.serialize()).toString("base64"),
-        { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" },
+        {
+          encoding: "base64",
+          sigVerify: false,
+          replaceRecentBlockhash: true,
+          commitment: "confirmed",
+          ...(watch.length ? { accounts: { addresses: watch, encoding: "jsonParsed" } } : {}),
+        },
       ],
     }),
   });
   const body = (await res.json()) as {
-    result?: { value: { err: unknown; unitsConsumed?: number; logs?: string[] | null } };
+    result?: {
+      value: {
+        err: unknown;
+        unitsConsumed?: number;
+        logs?: string[] | null;
+        accounts?: Array<{ data?: { parsed?: { info?: { tokenAmount?: { amount: string } } } } } | null> | null;
+      };
+    };
     error?: { message: string };
   };
-  if (!body.result) return { ok: false, err: body.error?.message ?? `HTTP ${res.status}`, unitsConsumed: null, logsTail: [] };
+  if (!body.result) {
+    return { ok: false, err: body.error?.message ?? `HTTP ${res.status}`, unitsConsumed: null, logsTail: [], after: {} };
+  }
   const v = body.result.value;
-  return { ok: v.err === null, err: v.err, unitsConsumed: v.unitsConsumed ?? null, logsTail: (v.logs ?? []).slice(-6) };
+  const after: Record<string, string | null> = {};
+  watch.forEach((addr, i) => {
+    after[addr] = v.accounts?.[i]?.data?.parsed?.info?.tokenAmount?.amount ?? null;
+  });
+  return { ok: v.err === null, err: v.err, unitsConsumed: v.unitsConsumed ?? null, logsTail: (v.logs ?? []).slice(-6), after };
 }
 
 export async function latestBlockhash(): Promise<string> {
