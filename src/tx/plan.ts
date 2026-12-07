@@ -1,0 +1,201 @@
+// Plan a wallet cleanup: decide sell or burn per token, pack into as few
+// transactions as fit, probe for sale leftovers, simulate, and produce final
+// unsigned transactions. Nothing here signs or sends.
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./instructions";
+import { fetchSellBuild, type BuildResult } from "./jupiter";
+import { compile, pack, type Item, type Packed, type SellItem } from "./pack";
+import { latestBlockhash, simulate, type SimulationResult } from "./simulate";
+
+export interface Holding {
+  mint: string;
+  account: PublicKey;
+  program: PublicKey;
+  amountRaw: string;
+  lamports: number;
+  frozen: boolean;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function loadHoldings(owner: string): Promise<Map<string, Holding>> {
+  const call = (id: number, programId: string) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "getTokenAccountsByOwner",
+    params: [owner, { programId }, { encoding: "jsonParsed", commitment: "confirmed" }],
+  });
+  const res = await fetch("/api/rpc", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify([call(1, TOKEN_PROGRAM.toBase58()), call(2, TOKEN_2022_PROGRAM.toBase58())]),
+  });
+  const body = (await res.json()) as Array<{
+    id: number;
+    result?: {
+      value: Array<{
+        pubkey: string;
+        account: { lamports: number; data: { parsed: { info: { mint: string; state: string; tokenAmount: { amount: string } } } } };
+      }>;
+    };
+    error?: { message: string };
+  }>;
+  const out = new Map<string, Holding>();
+  for (const r of body) {
+    if (r.error) throw new Error(r.error.message);
+    for (const a of r.result?.value ?? []) {
+      const info = a.account.data.parsed.info;
+      out.set(info.mint, {
+        mint: info.mint,
+        account: new PublicKey(a.pubkey),
+        program: r.id === 1 ? TOKEN_PROGRAM : TOKEN_2022_PROGRAM,
+        amountRaw: info.tokenAmount.amount,
+        lamports: a.account.lamports,
+        frozen: info.state === "frozen",
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Fetch sale routes one at a time, paced for our proxy's limit (20 a minute)
+ * and Jupiter's free key. Reports progress; retries after a 429.
+ */
+export async function fetchRoutes(
+  owner: string,
+  holdings: Map<string, Holding>,
+  mints: string[],
+  onProgress: (done: number, total: number) => void = () => {},
+  paceMs = 3200,
+): Promise<Map<string, BuildResult>> {
+  const routes = new Map<string, BuildResult>();
+  for (let i = 0; i < mints.length; i++) {
+    const mint = mints[i];
+    const h = holdings.get(mint);
+    if (!h || h.amountRaw === "0") {
+      routes.set(mint, { ok: false, status: 0, error: "nothing to sell" });
+    } else {
+      let result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
+      for (let tries = 0; !result.ok && result.status === 429 && tries < 3; tries++) {
+        await sleep(paceMs * 3);
+        result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
+      }
+      routes.set(mint, result);
+      if (i < mints.length - 1) await sleep(paceMs);
+    }
+    onProgress(i + 1, mints.length);
+  }
+  return routes;
+}
+
+export interface PlannedTx {
+  items: Item[];
+  bytes: number;
+  accounts: number;
+  sim: SimulationResult;
+}
+
+export interface Plan {
+  transactions: PlannedTx[];
+  sells: string[];
+  burns: string[];
+  leftovers: Array<{ mint: string; remainder: string }>;
+  skipped: Array<{ mint: string; why: string }>;
+  tooBig: string[];
+  expectedLamports: bigint;
+  depositLamports: bigint;
+}
+
+/**
+ * Sell a token when a route exists and it returns at least `minSaleLamports`;
+ * otherwise burn it. Frozen accounts are skipped (they can't be burned or closed).
+ */
+export async function planCleanup(
+  owner: PublicKey,
+  holdings: Map<string, Holding>,
+  routes: Map<string, BuildResult>,
+  mints: string[],
+  minSaleLamports = 20_000n,
+  onStage: (stage: string) => void = () => {},
+): Promise<Plan> {
+  const items: Item[] = [];
+  const skipped: Plan["skipped"] = [];
+  for (const mint of mints) {
+    const h = holdings.get(mint);
+    if (!h) {
+      skipped.push({ mint, why: "not in wallet" });
+      continue;
+    }
+    if (h.frozen) {
+      skipped.push({ mint, why: "frozen by its issuer" });
+      continue;
+    }
+    const r = routes.get(mint);
+    const base = { label: mint, mint: new PublicKey(mint), account: h.account, program: h.program };
+    if (r?.ok && r.build.outLamports >= minSaleLamports) items.push({ kind: "sell", ...base, build: r.build });
+    else items.push({ kind: "burn", ...base, amount: BigInt(h.amountRaw) });
+  }
+
+  onStage("Checking what each sale leaves behind");
+  const blockhash = await latestBlockhash();
+  const leftovers: Plan["leftovers"] = [];
+  for (const p of pack(items, owner, blockhash).packed) {
+    const sells = p.items.filter((i): i is SellItem => i.kind === "sell");
+    if (!sells.length) continue;
+    const open = compile(p.items, owner, blockhash, { closeSold: false });
+    if (!open) continue;
+    const sim = await simulate(open.message, sells.map((s) => s.account.toBase58()));
+    if (!sim.ok) continue; // the final simulation will report it
+    for (const s of sells) {
+      const left = BigInt(sim.after[s.account.toBase58()] ?? "0");
+      if (left > 0n) {
+        s.remainder = left;
+        leftovers.push({ mint: s.mint.toBase58(), remainder: left.toString() });
+      }
+    }
+  }
+
+  onStage("Packing and simulating");
+  const { packed, tooBig } = pack(items, owner, blockhash);
+  const transactions: PlannedTx[] = [];
+  for (const p of packed) {
+    transactions.push({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) });
+  }
+
+  const sells = items.filter((i): i is SellItem => i.kind === "sell");
+  return {
+    transactions,
+    sells: sells.map((s) => s.mint.toBase58()),
+    burns: items.filter((i) => i.kind === "burn").map((i) => i.mint.toBase58()),
+    leftovers,
+    skipped,
+    tooBig: tooBig.map((i) => i.mint.toBase58()),
+    expectedLamports: sells.reduce((s, i) => s + i.build.outLamports, 0n),
+    depositLamports: items.reduce((s, i) => s + BigInt(holdings.get(i.mint.toBase58())?.lamports ?? 0), 0n),
+  };
+}
+
+/**
+ * Recompile the simulated transactions with a fresh blockhash and a compute
+ * limit sized from simulation, ready for the wallet. Only transactions that
+ * passed simulation are included.
+ */
+export async function finalTransactions(
+  owner: PublicKey,
+  plan: Plan,
+  microLamports = 25_000n,
+): Promise<{ txs: VersionedTransaction[]; packed: Packed[] }> {
+  const blockhash = await latestBlockhash();
+  const txs: VersionedTransaction[] = [];
+  const packed: Packed[] = [];
+  for (const t of plan.transactions) {
+    if (!t.sim.ok) continue;
+    const units = Math.min(1_400_000, Math.ceil((t.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
+    const p = compile(t.items, owner, blockhash, { computeUnits: units, microLamports });
+    if (!p) continue;
+    packed.push(p);
+    txs.push(new VersionedTransaction(p.message));
+  }
+  return { txs, packed };
+}

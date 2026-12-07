@@ -45,6 +45,20 @@ function toLookupTable(key: string, addresses: string[]): AddressLookupTableAcco
 
 export type BuildResult = { ok: true; build: SellBuild } | { ok: false; status: number; error: string };
 
+/**
+ * Top-level programs a sale may call (rule 4). Jupiter's setup also uses the
+ * Associated Token Account program to create the temporary wrapped-SOL account.
+ * DEX programs are only ever reached through Jupiter's own instruction.
+ */
+const ALLOWED_PROGRAMS = new Set([
+  "ComputeBudget111111111111111111111111111111",
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+  "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+]);
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+
 export async function fetchSellBuild(
   mint: string,
   owner: string,
@@ -64,8 +78,21 @@ export async function fetchSellBuild(
   if (!res.ok || !body) {
     return { ok: false, status: res.status, error: String((body as { error?: string } | null)?.error ?? res.status) };
   }
-  const setup = ((body.setupInstructions as JsonInstruction[] | undefined) ?? []).map(toInstruction);
+  const rawSetup = (body.setupInstructions as JsonInstruction[] | undefined) ?? [];
   const cleanupRaw = body.cleanupInstruction as JsonInstruction | null | undefined;
+  const rawSwap = body.swapInstruction as JsonInstruction | undefined;
+  const used = [...rawSetup, ...(rawSwap ? [rawSwap] : []), ...(cleanupRaw ? [cleanupRaw] : [])];
+  const unexpected = used.map((ix) => ix.programId).filter((p) => !ALLOWED_PROGRAMS.has(p));
+  if (!rawSwap || rawSwap.programId !== "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4") {
+    return { ok: false, status: 0, error: "route has no Jupiter swap instruction" };
+  }
+  if (unexpected.length) return { ok: false, status: 0, error: `route calls an unexpected program (${unexpected[0]})` };
+  if (body.outputMint !== SOL_MINT) return { ok: false, status: 0, error: "route does not sell for SOL" };
+  // The user must be the only signer anywhere in the route.
+  if (used.some((ix) => ix.accounts.some((a) => a.isSigner && a.pubkey !== owner))) {
+    return { ok: false, status: 0, error: "route needs a signer other than the wallet" };
+  }
+  const setup = rawSetup.map(toInstruction);
   const routePlan = (body.routePlan as Array<{ swapInfo?: { label?: string } }> | undefined) ?? [];
   const tables = (body.addressesByLookupTableAddress as Record<string, string[]> | undefined) ?? {};
   return {
@@ -78,7 +105,7 @@ export async function fetchSellBuild(
       priceImpactPct: body.priceImpactPct == null ? null : Number(body.priceImpactPct),
       route: routePlan.map((p) => p.swapInfo?.label ?? "?").join(" > "),
       setup,
-      swap: toInstruction(body.swapInstruction as JsonInstruction),
+      swap: toInstruction(rawSwap),
       cleanup: cleanupRaw ? [toInstruction(cleanupRaw)] : [],
       lookupTables: Object.entries(tables).map(([k, v]) => toLookupTable(k, v)),
     },

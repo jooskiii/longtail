@@ -11,8 +11,8 @@ export default defineConfig({
     client: {
       build: {
         rollupOptions: {
-          // lab.html: simulation-only test page for transaction packing.
-          input: { main: page("./index.html"), lab: page("./lab.html") },
+          // lab.html: simulation-only packing test. execute.html: batch-approval test with a real wallet.
+          input: { main: page("./index.html"), lab: page("./lab.html"), execute: page("./execute.html") },
         },
       },
     },
