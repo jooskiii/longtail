@@ -65,7 +65,7 @@ Probe transactions that change one thing at a time (test page, sign only, nothin
 
 Same number of closed accounts (6) was fine at 744 bytes and red at 1,177, so size, not content, is the trigger. Phantom appends Lighthouse assertion instructions to transactions it protects, and those need room; Phantom's docs advise splitting transactions that approach the size limit. The threshold sits between 983 and 1,002 bytes, so longtail packs to **950 bytes** (`WALLET_SAFE_TX_BYTES`). A sale that can't fit under that on its own is burned instead.
 
-Cost: roughly one sale (plus a few burns) per transaction instead of two to four, so a 70-token cleanup needs more transactions and more than one approval. Transaction v1 (4,096 bytes), which Phantom recommends where the signer supports it, would give the room back.
+Cost, measured on the same 70 tokens in the lab: **28 transactions** under the cap (was 19 at the full size), all passing simulation, largest 948 bytes; 43 sold and 27 burned, of which 4 were sales too big to fit and burned instead. That cost about 0.0005 SOL of sale value (0.0228 SOL from sales vs 0.0232) on top of 0.104 SOL of deposits returned. 28 transactions means 2 approvals instead of 1. Transaction v1 (4,096 bytes), which Phantom recommends where the signer supports it, would give the room back.
 
 ## Failures the planner now absorbs
 
