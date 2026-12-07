@@ -65,6 +65,7 @@ async function run(mints: string[], labels: Record<string, string> = {}) {
     })),
     leftovers: plan.leftovers.map((l) => ({ ...l, mint: name(l.mint) })),
     skipped: plan.skipped,
+    converted: plan.converted.map((c) => ({ ...c, mint: name(c.mint) })),
     tooBig: plan.tooBig.map(name),
     expectedLamports: plan.expectedLamports.toString(),
     depositLamports: plan.depositLamports.toString(),

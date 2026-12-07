@@ -42,6 +42,25 @@ export function closeAccountIx(account: PublicKey, owner: PublicKey, programId: 
   });
 }
 
+const TRANSFER_FEE_EXTENSION = 26;
+const HARVEST_WITHHELD_TOKENS_TO_MINT = 4;
+
+/**
+ * Token-2022 only, permissionless. Moves transfer fees withheld in the owner's
+ * account (owed to the token's fee authority, never the owner's own balance)
+ * into the mint, because an account holding withheld fees can't be closed.
+ */
+export function harvestWithheldToMintIx(mint: PublicKey, account: PublicKey): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: TOKEN_2022_PROGRAM,
+    keys: [
+      { pubkey: mint, isSigner: false, isWritable: true },
+      { pubkey: account, isSigner: false, isWritable: true },
+    ],
+    data: Buffer.from([TRANSFER_FEE_EXTENSION, HARVEST_WITHHELD_TOKENS_TO_MINT]),
+  });
+}
+
 /** Burn the owner's own balance so the account can be closed. */
 export function burnIx(
   account: PublicKey,

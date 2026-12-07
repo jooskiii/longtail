@@ -14,6 +14,8 @@ export interface Holding {
   amountRaw: string;
   lamports: number;
   frozen: boolean;
+  /** Token-2022 transfer fees withheld in this account (0 otherwise); they block closing. */
+  withheld: bigint;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,7 +37,19 @@ export async function loadHoldings(owner: string): Promise<Map<string, Holding>>
     result?: {
       value: Array<{
         pubkey: string;
-        account: { lamports: number; data: { parsed: { info: { mint: string; state: string; tokenAmount: { amount: string } } } } };
+        account: {
+          lamports: number;
+          data: {
+            parsed: {
+              info: {
+                mint: string;
+                state: string;
+                tokenAmount: { amount: string };
+                extensions?: Array<{ extension: string; state?: { withheldAmount?: number | string } }>;
+              };
+            };
+          };
+        };
       }>;
     };
     error?: { message: string };
@@ -52,6 +66,7 @@ export async function loadHoldings(owner: string): Promise<Map<string, Holding>>
         amountRaw: info.tokenAmount.amount,
         lamports: a.account.lamports,
         frozen: info.state === "frozen",
+        withheld: BigInt(info.extensions?.find((e) => e.extension === "transferFeeAmount")?.state?.withheldAmount ?? 0),
       });
     }
   }
@@ -100,6 +115,8 @@ export interface Plan {
   transactions: PlannedTx[];
   sells: string[];
   burns: string[];
+  /** Sales whose route failed simulation and that are burned instead. */
+  converted: Array<{ mint: string; why: string }>;
   leftovers: Array<{ mint: string; remainder: string }>;
   skipped: Array<{ mint: string; why: string }>;
   tooBig: string[];
@@ -132,7 +149,7 @@ export async function planCleanup(
       continue;
     }
     const r = routes.get(mint);
-    const base = { label: mint, mint: new PublicKey(mint), account: h.account, program: h.program };
+    const base = { label: mint, mint: new PublicKey(mint), account: h.account, program: h.program, harvest: h.withheld > 0n };
     if (r?.ok && r.build.outLamports >= minSaleLamports) items.push({ kind: "sell", ...base, build: r.build });
     else items.push({ kind: "burn", ...base, amount: BigInt(h.amountRaw) });
   }
@@ -158,22 +175,90 @@ export async function planCleanup(
 
   onStage("Packing and simulating");
   const { packed, tooBig } = pack(items, owner, blockhash);
-  const transactions: PlannedTx[] = [];
+  let transactions: PlannedTx[] = [];
   for (const p of packed) {
     transactions.push({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) });
   }
 
-  const sells = items.filter((i): i is SellItem => i.kind === "sell");
+  // One bad token fails its whole transaction. Test each token from a failed
+  // transaction on its own, turn failed sales into burns, and repack the rest.
+  const converted: Plan["converted"] = [];
+  const failed = transactions.filter((t) => !t.sim.ok);
+  if (failed.length) {
+    onStage("Isolating tokens that failed simulation");
+    const salvage: Item[] = [];
+    for (const t of failed) {
+      for (const item of t.items) {
+        const res = await checkAlone(item, owner, blockhash, holdings);
+        if (res.item) salvage.push(res.item);
+        else skipped.push({ mint: item.mint.toBase58(), why: res.why });
+        if (res.item && res.item.kind !== item.kind) converted.push({ mint: item.mint.toBase58(), why: res.why });
+      }
+    }
+    const repacked = pack(salvage, owner, blockhash);
+    tooBig.push(...repacked.tooBig);
+    transactions = transactions.filter((t) => t.sim.ok);
+    for (const p of repacked.packed) {
+      transactions.push({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) });
+    }
+  }
+
+  const planned = transactions.flatMap((t) => t.items);
+  const ready = transactions.filter((t) => t.sim.ok).flatMap((t) => t.items);
+  const sells = planned.filter((i): i is SellItem => i.kind === "sell");
   return {
     transactions,
     sells: sells.map((s) => s.mint.toBase58()),
-    burns: items.filter((i) => i.kind === "burn").map((i) => i.mint.toBase58()),
+    burns: planned.filter((i) => i.kind === "burn").map((i) => i.mint.toBase58()),
+    converted,
     leftovers,
     skipped,
     tooBig: tooBig.map((i) => i.mint.toBase58()),
-    expectedLamports: sells.reduce((s, i) => s + i.build.outLamports, 0n),
-    depositLamports: items.reduce((s, i) => s + BigInt(holdings.get(i.mint.toBase58())?.lamports ?? 0), 0n),
+    expectedLamports: ready.reduce((s, i) => s + (i.kind === "sell" ? i.build.outLamports : 0n), 0n),
+    depositLamports: ready.reduce((s, i) => s + BigInt(holdings.get(i.mint.toBase58())?.lamports ?? 0), 0n),
   };
+}
+
+/**
+ * Simulate one token's cleanup on its own. A sale is probed for leftovers
+ * first; if it still fails, the token is burned instead when that works.
+ */
+async function checkAlone(
+  item: Item,
+  owner: PublicKey,
+  blockhash: string,
+  holdings: Map<string, Holding>,
+): Promise<{ item?: Item; why: string }> {
+  const passes = async (it: Item) => {
+    const p = compile([it], owner, blockhash);
+    return !!p && (await simulate(p.message)).ok;
+  };
+  if (item.kind === "burn") return (await passes(item)) ? { item, why: "" } : { why: "fails in simulation, even on its own" };
+
+  const open = compile([item], owner, blockhash, { closeSold: false });
+  if (open) {
+    const acct = item.account.toBase58();
+    const probe = await simulate(open.message, [acct]);
+    if (probe.ok) {
+      const left = BigInt(probe.after[acct] ?? "0");
+      item.remainder = left > 0n ? left : undefined;
+      if (await passes(item)) return { item, why: "" };
+    }
+  }
+  const h = holdings.get(item.mint.toBase58());
+  if (!h) return { why: "not in wallet" };
+  const burn: Item = {
+    kind: "burn",
+    label: item.label,
+    mint: item.mint,
+    account: item.account,
+    program: item.program,
+    amount: BigInt(h.amountRaw),
+    harvest: item.harvest,
+  };
+  return (await passes(burn))
+    ? { item: burn, why: "its sale route fails in simulation, so it is burned instead" }
+    : { why: "fails in simulation, both sold and burned" };
 }
 
 /**

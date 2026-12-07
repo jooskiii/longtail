@@ -16,26 +16,22 @@ export interface SimulationResult {
 /** Simulate; optionally report the post-transaction token balance of `watch` accounts. */
 export async function simulate(message: MessageV0, watch: string[] = []): Promise<SimulationResult> {
   const tx = new VersionedTransaction(message); // unsigned: sigVerify is off below
-  const res = await fetch("/api/rpc", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "simulateTransaction",
-      params: [
-        Buffer.from(tx.serialize()).toString("base64"),
-        {
-          encoding: "base64",
-          sigVerify: false,
-          replaceRecentBlockhash: true,
-          commitment: "confirmed",
-          ...(watch.length ? { accounts: { addresses: watch, encoding: "jsonParsed" } } : {}),
-        },
-      ],
-    }),
+  const res = await postWithRetry({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "simulateTransaction",
+    params: [
+      Buffer.from(tx.serialize()).toString("base64"),
+      {
+        encoding: "base64",
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: "confirmed",
+        ...(watch.length ? { accounts: { addresses: watch, encoding: "jsonParsed" } } : {}),
+      },
+    ],
   });
-  const body = (await res.json()) as {
+  const body = (await res.json().catch(() => ({}))) as {
     result?: {
       value: {
         err: unknown;
@@ -63,6 +59,21 @@ export async function simulate(message: MessageV0, watch: string[] = []): Promis
     logsTail: (v.logs ?? []).slice(-6),
     after,
   };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** POST to our RPC proxy, waiting and retrying while it answers 429 (rate limited). */
+async function postWithRetry(payload: unknown, attempts = 6): Promise<Response> {
+  for (let i = 0; ; i++) {
+    const res = await fetch("/api/rpc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.status !== 429 || i >= attempts - 1) return res;
+    await sleep(5_000 * (i + 1));
+  }
 }
 
 export interface BlockhashInfo {

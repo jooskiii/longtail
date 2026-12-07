@@ -272,6 +272,7 @@ prepBtn.onclick = async () => {
     passedSimulation: ok.length,
     leftovers: plan.leftovers.length,
     skipped: plan.skipped,
+    converted: plan.converted,
     expectedSol: sol(plan.expectedLamports),
     depositSol: sol(plan.depositLamports),
     feeSol: sol(feeLamports),
@@ -292,7 +293,7 @@ prepBtn.onclick = async () => {
   });
   summary.replaceChildren(
     el("p", {
-      textContent: `${plan.sells.length} to sell, ${plan.burns.length} to burn, in ${ok.length} transaction(s) (prepared in ${prepSeconds}s). You get back about ${sol(plan.expectedLamports)} SOL from sales + ${sol(plan.depositLamports)} SOL of deposits, minus about ${sol(feeLamports)} SOL in fees.`,
+      textContent: `${plan.sells.length} to sell, ${plan.burns.length} to burn, in ${ok.length} transaction(s) (prepared in ${prepSeconds}s).${plan.converted.length ? ` ${plan.converted.length} couldn't be sold and will be burned.` : ""}${plan.skipped.length ? ` ${plan.skipped.length} left alone (see results).` : ""} You get back about ${sol(plan.expectedLamports)} SOL from sales + ${sol(plan.depositLamports)} SOL of deposits, minus about ${sol(feeLamports)} SOL in fees.`,
     }),
     list,
   );
