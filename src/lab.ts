@@ -4,12 +4,23 @@
 // console call has a time limit.
 import { PublicKey } from "@solana/web3.js";
 import { fetchSellBuild, type BuildResult } from "./tx/jupiter";
-import { approvalBatches, finalTransactions, loadHoldings, planCleanup, type Holding } from "./tx/plan";
+import { latestBlockhash } from "./tx/simulate";
+import {
+  approvalBatches,
+  buildProbe,
+  finalTransactions,
+  loadHoldings,
+  planCleanup,
+  probeRecipes,
+  type Holding,
+  type Plan,
+} from "./tx/plan";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let owner: PublicKey | null = null;
 let holdings = new Map<string, Holding>();
 const routes = new Map<string, BuildResult>();
+let lastPlan: Plan | null = null;
 
 async function loadAccounts(wallet: string): Promise<number> {
   owner = new PublicKey(wallet);
@@ -39,6 +50,7 @@ async function fetchBuilds(mints: string[], maxMs = 30_000): Promise<{ done: num
 async function run(mints: string[], labels: Record<string, string> = {}) {
   if (!owner) throw new Error("loadAccounts first");
   const plan = await planCleanup(owner, holdings, routes, mints);
+  lastPlan = plan;
   const name = (m: string) => labels[m] ?? m.slice(0, 4);
   // The same last step the wallet page runs: fresh blockhash, explicit limits, simulate again.
   const final = await finalTransactions(owner, approvalBatches(plan).flat());
@@ -72,10 +84,22 @@ async function run(mints: string[], labels: Record<string, string> = {}) {
   };
 }
 
+/** Build and simulate the wallet page's probe set for the last run (never signed). */
+async function probe() {
+  if (!owner || !lastPlan) throw new Error("run first");
+  const list = probeRecipes(lastPlan, owner, await latestBlockhash(), (i) => i.mint.toBase58().slice(0, 4));
+  const out = [];
+  for (const r of list) {
+    const b = await buildProbe(owner, r.items, r.opts);
+    out.push({ id: r.id, bytes: b?.bytes ?? null, ok: b?.sim.ok ?? false, err: b?.sim.err ?? "could not build", loadedBytes: b?.sim.loadedBytes ?? null });
+  }
+  return out;
+}
+
 declare global {
   interface Window {
     longtailLab: unknown;
   }
 }
-window.longtailLab = { loadAccounts, fetchBuilds, run };
+window.longtailLab = { loadAccounts, fetchBuilds, run, probe };
 document.getElementById("status")!.textContent = "Ready. Simulation only: no wallet, no signing.";

@@ -69,8 +69,8 @@ const ixKey = (ix: TransactionInstruction) =>
 export interface CompileOptions {
   computeUnits?: number;
   microLamports?: bigint;
-  /** Loaded-account-data limit; always present so packed sizes match the final transaction. */
-  loadedBytes?: number;
+  /** Loaded-account-data limit; always present so packed sizes match the final transaction. null = leave it out (probe only). */
+  loadedBytes?: number | null;
   /** false = leave sold accounts open (used to probe what a sale leaves behind). */
   closeSold?: boolean;
 }
@@ -95,7 +95,7 @@ export function instructionsFor(items: Item[], owner: PublicKey, opts: CompileOp
   return [
     computeUnitLimitIx(computeUnits),
     computeUnitPriceIx(microLamports),
-    loadedAccountsDataSizeLimitIx(loadedBytes),
+    ...(loadedBytes === null ? [] : [loadedAccountsDataSizeLimitIx(loadedBytes)]),
     ...dedupe(sells.flatMap((s) => s.build.setup)),
     ...sells.map((s) => s.build.swap),
     ...burns.map((b) => burnIx(b.account, b.mint, owner, b.amount, b.program)),

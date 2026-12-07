@@ -331,3 +331,76 @@ export async function finalTransactions(
   }
   return { ready, dropped, blockhash };
 }
+
+export interface ProbeTx {
+  tx: VersionedTransaction;
+  bytes: number;
+  accounts: number;
+  sim: SimulationResult;
+  /** Top-level programs the transaction calls. */
+  programs: string[];
+}
+
+/**
+ * Build one diagnostic transaction from `items` the way the final step does
+ * (fresh blockhash, limits sized from simulation), optionally without the
+ * loaded-data limit or without closing sold accounts. Used only to see how a
+ * wallet reacts to each ingredient; nothing here signs or sends.
+ */
+export async function buildProbe(
+  owner: PublicKey,
+  items: Item[],
+  opts: { loadedLimit?: boolean; closeSold?: boolean } = {},
+): Promise<ProbeTx | null> {
+  const { loadedLimit: withLimit = true, closeSold = true } = opts;
+  const { blockhash } = await latestBlockhashInfo();
+  const first = compile(items, owner, blockhash, { closeSold, loadedBytes: withLimit ? undefined : null });
+  if (!first) return null;
+  const s1 = await simulate(first.message);
+  const computeUnits = Math.min(1_400_000, Math.ceil((s1.unitsConsumed ?? 200_000) * 1.2) + 10_000);
+  const p = compile(items, owner, blockhash, {
+    closeSold,
+    computeUnits,
+    microLamports: 25_000n,
+    loadedBytes: withLimit ? loadedLimit(s1.loadedBytes) : null,
+  });
+  if (!p) return null;
+  const keys = p.message.staticAccountKeys;
+  const programs = [...new Set(p.message.compiledInstructions.map((ix) => keys[ix.programIdIndex].toBase58()))];
+  return { tx: new VersionedTransaction(p.message), bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message), programs };
+}
+
+export interface ProbeRecipe {
+  id: string;
+  what: string;
+  items: Item[];
+  opts?: { loadedLimit?: boolean; closeSold?: boolean };
+}
+
+/** The probe set: each recipe changes one ingredient of a cleanup transaction. */
+export function probeRecipes(plan: Plan, owner: PublicKey, blockhash: string, nameOf: (i: Item) => string): ProbeRecipe[] {
+  const okTxs = plan.transactions.filter((t) => t.sim.ok);
+  const items = okTxs.flatMap((t) => t.items);
+  const sells = items.filter((i): i is SellItem => i.kind === "sell");
+  const burns = items.filter((i) => i.kind === "burn");
+  const burnBin = burns.length > 1 ? pack(burns, owner, blockhash).packed[0]?.items : undefined;
+  const biggest = [...okTxs].sort((a, b) => b.bytes - a.bytes)[0];
+  const list: ProbeRecipe[] = [
+    { id: "empty-no-limit", what: "Empty transaction, no data limit (like the stress test)", items: [], opts: { loadedLimit: false } },
+    { id: "empty", what: "Empty transaction with the data limit", items: [] },
+  ];
+  if (burns[0]) list.push({ id: "burn-1", what: `Burn and close one token (${nameOf(burns[0])})`, items: [burns[0]] });
+  if (sells[0]) {
+    list.push({ id: "sell-1", what: `Sell and close one token (${nameOf(sells[0])})`, items: [sells[0]] });
+    list.push({ id: "sell-1-no-limit", what: "Same sale, no data limit", items: [sells[0]], opts: { loadedLimit: false } });
+    list.push({
+      id: "sell-1-jupiter-only",
+      what: "Same sale, Jupiter's instructions only (account left open)",
+      items: [sells[0]],
+      opts: { closeSold: false },
+    });
+  }
+  if (burnBin && burnBin.length > 1) list.push({ id: "burns-full", what: `${burnBin.length} burns in one transaction, no sales`, items: burnBin });
+  if (biggest) list.push({ id: "biggest", what: "Largest planned transaction", items: biggest.items });
+  return list;
+}

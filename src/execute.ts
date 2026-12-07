@@ -8,17 +8,21 @@ import { Buffer } from "buffer";
 import { fetchHoldings, fetchMintSupplies, fetchTokenAccounts, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
 import { splitByScope } from "./scope";
 import { computeUnitLimitIx, computeUnitPriceIx } from "./tx/instructions";
+import type { Item } from "./tx/pack";
 import {
   approvalBatches,
+  buildProbe,
   finalTransactions,
   fetchRoutes,
   loadHoldings,
   planCleanup,
+  probeRecipes,
   type FinalBatch,
   type Plan,
   type PlannedTx,
 } from "./tx/plan";
 import { latestBlockhash } from "./tx/simulate";
+import { COMPUTE_BUDGET_PROGRAM, JUPITER_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./tx/instructions";
 
 interface PhantomProvider {
   isPhantom?: boolean;
@@ -29,6 +33,7 @@ interface PhantomProvider {
     opts?: { skipPreflight?: boolean; maxRetries?: number },
   ): Promise<{ signatures: Array<string | null> }>;
   signTransaction(tx: VersionedTransaction): Promise<VersionedTransaction>;
+  signAndSendTransaction(tx: VersionedTransaction, opts?: { maxRetries?: number }): Promise<{ signature: string }>;
   signAllTransactions(txs: VersionedTransaction[]): Promise<VersionedTransaction[]>;
 }
 declare global {
@@ -154,6 +159,13 @@ const summary = el("div");
 const checkAllBtn = el("button", { textContent: "Check in Phantom: all at once", disabled: true });
 const checkEachBtn = el("button", { textContent: "Check in Phantom: one at a time", disabled: true });
 const checkStatus = el("div");
+const probeMethod = el("select");
+probeMethod.append(
+  el("option", { value: "sign", textContent: "Sign only: nothing is sent" }),
+  el("option", { value: "send", textContent: "Sign and send: press Cancel, approving really sends" }),
+);
+const probeBtn = el("button", { textContent: "Probe Phantom's warning", disabled: true });
+const probeStatus = el("div");
 const methodSelect = el("select");
 methodSelect.append(
   el("option", { value: "phantom", textContent: "Phantom signs and sends" }),
@@ -183,6 +195,15 @@ realBox.append(
   checkAllBtn,
   checkEachBtn,
   checkStatus,
+  el("h3", { textContent: "Probe: which ingredient sets off the warning" }),
+  el("p", {
+    className: "muted",
+    textContent:
+      "Up to 8 small transactions, each changing one thing: empty, one burn, one sale, with and without the data limit, many burns, the largest planned transaction. Press Cancel on each and say which warning Phantom showed.",
+  }),
+  probeMethod,
+  probeBtn,
+  probeStatus,
   el("h3", { textContent: "Send for real" }),
   methodSelect,
   approveBtn,
@@ -302,6 +323,7 @@ prepBtn.onclick = async () => {
     approvals > 1 ? `Approve in Phantom (${ok.length} transactions, ${approvals} approvals)` : `Approve in Phantom (${ok.length} transactions)`;
   approveBtn.disabled = ok.length === 0;
   checkAllBtn.disabled = ok.length === 0;
+  probeBtn.disabled = ok.length === 0;
   checkEachBtn.disabled = ok.length === 0;
   prepBtn.disabled = false;
   say(stage, "Ready. Check the list, then approve.");
@@ -313,7 +335,7 @@ const checks: Array<Record<string, unknown>> = [];
 results.checks = checks;
 const WARNINGS = ["Red: could be malicious", "Failed to simulate", "Yellow only: domain is new", "No warning"];
 const busy = (on: boolean) => {
-  for (const b of [checkAllBtn, checkEachBtn, approveBtn, prepBtn]) b.disabled = on;
+  for (const b of [checkAllBtn, checkEachBtn, probeBtn, approveBtn, prepBtn]) b.disabled = on;
 };
 
 /** Ask the user a question on the page; resolves with the button they press. */
@@ -398,6 +420,70 @@ checkEachBtn.onclick = async () => {
   }
   const red = each.filter((r) => r.warning === WARNINGS[0]).length;
   say(checkStatus, `Checked ${each.length}. Red warning on ${red}.`);
+  busy(false);
+  renderResults();
+};
+
+// --- probe: one ingredient at a time ---
+const PROGRAM_NAMES: Record<string, string> = {
+  [COMPUTE_BUDGET_PROGRAM.toBase58()]: "ComputeBudget",
+  [TOKEN_PROGRAM.toBase58()]: "Token",
+  [TOKEN_2022_PROGRAM.toBase58()]: "Token-2022",
+  ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL: "AssociatedToken",
+  [JUPITER_PROGRAM.toBase58()]: "Jupiter",
+};
+const probes: Array<Record<string, unknown>> = [];
+results.probes = probes;
+
+probeBtn.onclick = async () => {
+  if (!provider || !wallet || !plan) return;
+  busy(true);
+  const name = (i: Item) => labels.get(i.mint.toBase58()) ?? i.mint.toBase58().slice(0, 6);
+  const list = probeRecipes(plan, wallet, await latestBlockhash(), name);
+  const sending = probeMethod.value === "send";
+  const run: Record<string, unknown> = { method: probeMethod.value, startedAt: new Date().toISOString(), each: [] as unknown[] };
+  probes.push(run);
+  const each = run.each as Array<Record<string, unknown>>;
+  for (let i = 0; i < list.length; i++) {
+    const pr = list[i];
+    say(probeStatus, `Probe ${i + 1} of ${list.length}: building…`);
+    const built = await buildProbe(wallet, pr.items, pr.opts);
+    const row: Record<string, unknown> = {
+      id: pr.id,
+      tokens: pr.items.map((x) => ({ kind: x.kind, label: name(x), ...(x.kind === "sell" ? { route: x.build.route } : {}) })),
+    };
+    each.push(row);
+    if (!built) {
+      row.error = "could not build";
+      continue;
+    }
+    Object.assign(row, {
+      bytes: built.bytes,
+      accounts: built.accounts,
+      programs: built.programs.map((p) => PROGRAM_NAMES[p] ?? p),
+      simulated: built.sim.ok ? "ok" : "failed",
+      loadedBytes: built.sim.loadedBytes,
+    });
+    say(probeStatus, `Probe ${i + 1} of ${list.length}: ${pr.what}. Note Phantom's warning, then press Cancel.`);
+    try {
+      if (sending) {
+        const { signature } = await provider.signAndSendTransaction(built.tx);
+        row.outcome = "approved and SENT";
+        row.signature = signature;
+      } else {
+        await provider.signTransaction(built.tx);
+        row.outcome = "signed, discarded, nothing sent";
+      }
+    } catch (e) {
+      Object.assign(row, errInfo(e));
+    }
+    say(probeStatus, "");
+    const answer = await ask(probeStatus, `Probe ${i + 1} of ${list.length} (${pr.what}): which warning?`, [...WARNINGS, "Stop"]);
+    if (answer === "Stop") break;
+    row.warning = answer;
+    renderResults();
+  }
+  say(probeStatus, `Done: ${each.filter((r) => r.warning).length} probes recorded. Copy the results below.`);
   busy(false);
   renderResults();
 };
