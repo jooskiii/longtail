@@ -13,7 +13,7 @@ One v0 transaction per group of tokens, in this order:
 5. Close every emptied token account, deposit to the owner's own wallet.
 6. Unwrap the SOL once.
 
-Groups are filled first-fit against Solana's limits: 1,232 bytes and 64 accounts per transaction, and 1.4M compute units.
+Groups are filled first-fit against 64 accounts and 1.4M compute units per transaction, and a size cap of **950 bytes**, well under Solana's 1,232 (see "Phantom's red warning" below for why). Every transaction also sets explicit compute and loaded-account-data limits from simulation, and is simulated again with a fresh blockhash just before the wallet sees it; anything that fails is left out.
 
 Only Jupiter, SPL Token, Token-2022, Compute Budget and the associated-token-account setup Jupiter emits are used. No approve, delegate, transfer or set-authority.
 
@@ -41,11 +41,40 @@ Page: `/execute.html`. One `signAndSendAllTransactions` call per approval.
 
 So longtail caps each approval at **20 transactions** (`MAX_TXS_PER_APPROVAL`), and splits bigger cleanups into several approvals, each rebuilt with a fresh blockhash right before it is shown. The cap sits between 20 and 24. Phantom's docs don't state a number, so it was measured here and may change.
 
-**Real cleanup:** 9 tokens (8 sold, 1 burned, 1 sale leftover burned) packed into 4 transactions. Prepared in 28 s, approved once in 15 s, all 4 finalized, all 9 token accounts closed on-chain. Expected return: 0.0159 SOL from sales + 0.0134 SOL of deposits, minus about 0.00003 SOL in fees.
+**Real cleanup:** 9 tokens (8 sold, 1 burned, 1 sale leftover burned) packed into 4 transactions. Prepared in 28 s, approved once in 15 s, all 4 finalized, all 9 token accounts closed on-chain. Expected return: 0.0159 SOL from sales + 0.0134 SOL of deposits, minus about 0.00003 SOL in fees. Phantom showed its red "This dApp could be malicious" warning, which was clicked through (see next section).
+
+**Larger cleanup:** 71 tokens in 17 transactions (two more failed simulation and were left out), one approval. Phantom showed the red warning; after 117 s on the warning screens it returned no signatures, so nothing was sent and nothing was spent.
+
+## Phantom's red warning: transactions packed to the limit
+
+Phantom shows "This dApp could be malicious" when it can't predict a transaction's outcome. With sign-only requests it shows a full "Request blocked" screen first. It is not about the domain: empty transactions got only the yellow "domain is new" notice on both longtail.jooski.fun and the workers.dev address, while every cleanup transaction was flagged.
+
+Probe transactions that change one thing at a time (test page, sign only, nothing sent):
+
+| Probe | Bytes | Phantom |
+|---|---|---|
+| Empty, with and without the loaded-data limit | 188–196 | yellow only |
+| 1 burn | 314 | yellow only |
+| 1 sale (with/without data limit, with/without the close) | 569–577 | yellow only |
+| 1 sale through 2 pools | 743 | yellow only |
+| 2 sales together | 746 | yellow only |
+| 3, 6, 7, 8 burns | 486–916 | yellow only |
+| Sale + burns packed under 850 / 950 / 1,050 | 835 / 921 / 983 | yellow only |
+| 9, 10, 11 burns | 1,002 / 1,088 / 1,174 | **red** |
+| Largest planned transactions (sales + burns) | 1,177 / 1,231 | **red** |
+
+Same number of closed accounts (6) was fine at 744 bytes and red at 1,177, so size, not content, is the trigger. Phantom appends Lighthouse assertion instructions to transactions it protects, and those need room; Phantom's docs advise splitting transactions that approach the size limit. The threshold sits between 983 and 1,002 bytes, so longtail packs to **950 bytes** (`WALLET_SAFE_TX_BYTES`). A sale that can't fit under that on its own is burned instead.
+
+Cost: roughly one sale (plus a few burns) per transaction instead of two to four, so a 70-token cleanup needs more transactions and more than one approval. Transaction v1 (4,096 bytes), which Phantom recommends where the signer supports it, would give the room back.
+
+## Failures the planner now absorbs
+
+- **A broken sale route** (one Jupiter route failed on-chain even alone) used to fail its whole transaction. Every token from a failed transaction is now simulated on its own; a sale that still fails is burned instead, and the rest is repacked.
+- **Token-2022 withheld transfer fees** block closing an account. The account's withheld fees (owed to the token's fee authority, never the owner's balance) are moved to the mint with Token-2022's permissionless HarvestWithheldTokensToMint before the close.
+- **Price moves between preparing and approving** (e.g. a Raydium CLMM slippage error): caught by the final simulation, that transaction is left out.
 
 ## Still to confirm
 
-- Whether real sale transactions hit the cap sooner than do-nothing ones.
-- A near-cap real batch (about 20 sale transactions in one approval).
+- A real batch of about 20 capped transactions in one approval: yellow only, and all landing.
 - Preparation speed: fetching 57 routes took several minutes because of our 20-per-minute swap limit and Jupiter's 1-request-per-second free key. Asking Jupiter once per token at its default route size (instead of trying a small route first) halves the calls.
-- Transaction v1 (4,096 bytes) would roughly triple sales per transaction once wallets support it.
+- Transaction v1 (4,096 bytes) would give back the room the 950-byte cap costs, in wallets that support it.

@@ -21,6 +21,13 @@ import {
 import type { SellBuild } from "./jupiter";
 
 export const MAX_TX_BYTES = 1232;
+/**
+ * Phantom appends Lighthouse assertion instructions to protect the user and
+ * shows "This dApp could be malicious" when a transaction leaves no room for
+ * them. Measured 7 Dec 2026: clean up to 983 bytes (incl. a 3-pool sale with
+ * 42 accounts), flagged from 1,002 bytes (plain burns). See docs/batching.md.
+ */
+export const WALLET_SAFE_TX_BYTES = 950;
 export const MAX_TX_ACCOUNTS = 64;
 export const MAX_COMPUTE_UNITS = 1_400_000;
 

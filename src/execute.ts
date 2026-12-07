@@ -301,6 +301,7 @@ prepBtn.onclick = async () => {
     leftovers: plan.leftovers.length,
     skipped: plan.skipped,
     converted: plan.converted,
+    tooBig: plan.tooBig,
     expectedSol: sol(plan.expectedLamports),
     depositSol: sol(plan.depositLamports),
     feeSol: sol(feeLamports),

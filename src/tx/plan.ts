@@ -4,7 +4,7 @@
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { MAX_LOADED_ACCOUNTS_DATA_BYTES, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./instructions";
 import { fetchSellBuild, type BuildResult } from "./jupiter";
-import { compile, pack, type Item, type Packed, type SellItem } from "./pack";
+import { compile, pack, WALLET_SAFE_TX_BYTES, type Item, type Packed, type SellItem } from "./pack";
 import { latestBlockhash, latestBlockhashInfo, simulate, type BlockhashInfo, type SimulationResult } from "./simulate";
 
 export interface Holding {
@@ -135,8 +135,10 @@ export async function planCleanup(
   mints: string[],
   minSaleLamports = 20_000n,
   onStage: (stage: string) => void = () => {},
+  maxBytes = WALLET_SAFE_TX_BYTES,
 ): Promise<Plan> {
   const items: Item[] = [];
+  const converted: Plan["converted"] = [];
   const skipped: Plan["skipped"] = [];
   for (const mint of mints) {
     const h = holdings.get(mint);
@@ -156,8 +158,17 @@ export async function planCleanup(
 
   onStage("Checking what each sale leaves behind");
   const blockhash = await latestBlockhash();
+  // A sale whose transaction can't leave the wallet room for its safety checks is burned instead.
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind !== "sell") continue;
+    const alone = compile([it], owner, blockhash);
+    if (alone && alone.bytes <= maxBytes) continue;
+    items[i] = asBurn(it, holdings);
+    converted.push({ mint: it.mint.toBase58(), why: TOO_BIG });
+  }
   const leftovers: Plan["leftovers"] = [];
-  for (const p of pack(items, owner, blockhash).packed) {
+  for (const p of pack(items, owner, blockhash, maxBytes).packed) {
     const sells = p.items.filter((i): i is SellItem => i.kind === "sell");
     if (!sells.length) continue;
     const open = compile(p.items, owner, blockhash, { closeSold: false });
@@ -174,7 +185,7 @@ export async function planCleanup(
   }
 
   onStage("Packing and simulating");
-  const { packed, tooBig } = pack(items, owner, blockhash);
+  const { packed, tooBig } = packOrBurn(items, owner, blockhash, maxBytes, holdings, converted);
   let transactions: PlannedTx[] = [];
   for (const p of packed) {
     transactions.push({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) });
@@ -182,7 +193,6 @@ export async function planCleanup(
 
   // One bad token fails its whole transaction. Test each token from a failed
   // transaction on its own, turn failed sales into burns, and repack the rest.
-  const converted: Plan["converted"] = [];
   const failed = transactions.filter((t) => !t.sim.ok);
   if (failed.length) {
     onStage("Isolating tokens that failed simulation");
@@ -195,7 +205,7 @@ export async function planCleanup(
         if (res.item && res.item.kind !== item.kind) converted.push({ mint: item.mint.toBase58(), why: res.why });
       }
     }
-    const repacked = pack(salvage, owner, blockhash);
+    const repacked = packOrBurn(salvage, owner, blockhash, maxBytes, holdings, converted);
     tooBig.push(...repacked.tooBig);
     transactions = transactions.filter((t) => t.sim.ok);
     for (const p of repacked.packed) {
@@ -216,6 +226,41 @@ export async function planCleanup(
     tooBig: tooBig.map((i) => i.mint.toBase58()),
     expectedLamports: ready.reduce((s, i) => s + (i.kind === "sell" ? i.build.outLamports : 0n), 0n),
     depositLamports: ready.reduce((s, i) => s + BigInt(holdings.get(i.mint.toBase58())?.lamports ?? 0), 0n),
+  };
+}
+
+const TOO_BIG = "its sale doesn't fit in a transaction with room for the wallet's safety checks, so it is burned instead";
+
+function asBurn(item: Item, holdings: Map<string, Holding>): Item {
+  if (item.kind === "burn") return item;
+  return {
+    kind: "burn",
+    label: item.label,
+    mint: item.mint,
+    account: item.account,
+    program: item.program,
+    amount: BigInt(holdings.get(item.mint.toBase58())?.amountRaw ?? "0"),
+    harvest: item.harvest,
+  };
+}
+
+/** Pack under `maxBytes`; sales that only fit alone over the cap (e.g. with a leftover burn) become burns. */
+function packOrBurn(
+  items: Item[],
+  owner: PublicKey,
+  blockhash: string,
+  maxBytes: number,
+  holdings: Map<string, Holding>,
+  converted: Plan["converted"],
+): { packed: Packed[]; tooBig: Item[] } {
+  const first = pack(items, owner, blockhash, maxBytes);
+  const retry = first.tooBig.filter((i) => i.kind === "sell");
+  if (!retry.length) return first;
+  for (const i of retry) converted.push({ mint: i.mint.toBase58(), why: TOO_BIG });
+  const second = pack(retry.map((i) => asBurn(i, holdings)), owner, blockhash, maxBytes);
+  return {
+    packed: [...first.packed, ...second.packed],
+    tooBig: [...first.tooBig.filter((i) => i.kind !== "sell"), ...second.tooBig],
   };
 }
 
@@ -245,17 +290,8 @@ async function checkAlone(
       if (await passes(item)) return { item, why: "" };
     }
   }
-  const h = holdings.get(item.mint.toBase58());
-  if (!h) return { why: "not in wallet" };
-  const burn: Item = {
-    kind: "burn",
-    label: item.label,
-    mint: item.mint,
-    account: item.account,
-    program: item.program,
-    amount: BigInt(h.amountRaw),
-    harvest: item.harvest,
-  };
+  if (!holdings.has(item.mint.toBase58())) return { why: "not in wallet" };
+  const burn = asBurn(item, holdings);
   return (await passes(burn))
     ? { item: burn, why: "its sale route fails in simulation, so it is burned instead" }
     : { why: "fails in simulation, both sold and burned" };
