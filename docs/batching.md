@@ -67,6 +67,18 @@ Same number of closed accounts (6) was fine at 744 bytes and red at 1,177, so si
 
 Cost, measured on the same 70 tokens in the lab: **28 transactions** under the cap (was 19 at the full size), all passing simulation, largest 948 bytes; 43 sold and 27 burned, of which 4 were sales too big to fit and burned instead. That cost about 0.0005 SOL of sale value (0.0228 SOL from sales vs 0.0232) on top of 0.104 SOL of deposits returned. 28 transactions means 2 approvals instead of 1. Transaction v1 (4,096 bytes), which Phantom recommends where the signer supports it, would give the room back.
 
+### Batches of real transactions are flagged
+
+With every transaction under the cap, a sign-only batch of the first N planned transactions (nothing sent):
+
+| Batch | Phantom |
+|---|---|
+| 20 empty transactions | yellow only |
+| 1 real transaction (7 burns, 876 bytes) | yellow only |
+| 2, 4, 8, 12, 16, 20 real transactions (largest 916–947 bytes) | **red** |
+
+Two burn-only transactions that are each clean alone are flagged together. So Phantom flags any multi-transaction request whose transactions change state, which is the one-approval design itself. Still to check: whether `signAndSendAllTransactions` behaves the same (the size probes used sign-only requests), other wallets, and Phantom's dApp review.
+
 ## Failures the planner now absorbs
 
 - **A broken sale route** (one Jupiter route failed on-chain even alone) used to fail its whole transaction. Every token from a failed transaction is now simulated on its own; a sale that still fails is burned instead, and the rest is repacked.
@@ -75,6 +87,7 @@ Cost, measured on the same 70 tokens in the lab: **28 transactions** under the c
 
 ## Still to confirm
 
-- A real batch of about 20 capped transactions in one approval: yellow only, and all landing.
+- Whether `signAndSendAllTransactions` flags a batch of capped real transactions the way sign-only requests do.
+- Whether other wallets (Solflare, Backpack) flag batches.
 - Preparation speed: fetching 57 routes took several minutes because of our 20-per-minute swap limit and Jupiter's 1-request-per-second free key. Asking Jupiter once per token at its default route size (instead of trying a small route first) halves the calls.
 - Transaction v1 (4,096 bytes) would give back the room the 950-byte cap costs, in wallets that support it.
