@@ -11,6 +11,7 @@ import { computeUnitLimitIx, computeUnitPriceIx } from "./tx/instructions";
 import type { Item } from "./tx/pack";
 import {
   approvalBatches,
+  MAX_TXS_PER_APPROVAL,
   buildProbe,
   finalTransactions,
   fetchRoutes,
@@ -222,6 +223,8 @@ realBox.append(
 const labels = new Map<string, string>();
 let ticked = new Set<string>();
 let plan: Plan | null = null;
+/** Planned transactions not yet sent; a retry sends only these. */
+let remaining: PlannedTx[] = [];
 
 loadBtn.onclick = async () => {
   if (!wallet) return;
@@ -331,6 +334,8 @@ prepBtn.onclick = async () => {
   const approvals = approvalBatches(plan).length;
   approveBtn.textContent =
     approvals > 1 ? `Approve in Phantom (${ok.length} transactions, ${approvals} approvals)` : `Approve in Phantom (${ok.length} transactions)`;
+  remaining = ok;
+  approveBtn.textContent = "Approve in Phantom";
   approveBtn.disabled = ok.length === 0;
   checkAllBtn.disabled = ok.length === 0;
   probeBtn.disabled = ok.length === 0;
@@ -564,33 +569,58 @@ probeBtn.onclick = async () => {
 };
 
 // --- send for real ---
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Submit one signed transaction through our RPC proxy with preflight on.
+ * The upstream provider limits how fast transactions can be submitted and
+ * answers 429 in plain text: wait and retry. Never throws, so one failure
+ * can't stop the transactions after it.
+ */
 async function sendSigned(tx: VersionedTransaction): Promise<{ signature?: string; error?: string }> {
-  const res = await fetch("/api/rpc", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "sendTransaction",
-      // Preflight on: the node simulates once more and refuses anything that would fail.
-      params: [Buffer.from(tx.serialize()).toString("base64"), { encoding: "base64", skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 }],
-    }),
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "sendTransaction",
+    // Preflight on: the node simulates once more and refuses anything that would fail.
+    params: [Buffer.from(tx.serialize()).toString("base64"), { encoding: "base64", skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 }],
   });
-  const body = (await res.json()) as { result?: string; error?: { message?: string } };
-  return body.result ? { signature: body.result } : { error: String(body.error?.message ?? `HTTP ${res.status}`).slice(0, 300) };
+  for (let attempt = 0; attempt < 6; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch("/api/rpc", { method: "POST", headers: { "content-type": "application/json" }, body });
+    } catch (e) {
+      return { error: `network: ${String(e).slice(0, 120)}` };
+    }
+    if (res.status === 429) {
+      await sleep(1_000 * (attempt + 1));
+      continue;
+    }
+    const text = await res.text();
+    try {
+      const parsed = JSON.parse(text) as { result?: string; error?: { message?: string } };
+      return parsed.result ? { signature: parsed.result } : { error: String(parsed.error?.message ?? `HTTP ${res.status}`).slice(0, 300) };
+    } catch {
+      return { error: `HTTP ${res.status}: ${text.slice(0, 120)}` };
+    }
+  }
+  return { error: "still rate limited after 6 tries" };
 }
 
 approveBtn.onclick = async () => {
-  if (!provider || !wallet || !plan) return;
+  if (!provider || !wallet || !plan || !remaining.length) return;
   busy(true);
   const method = methodSelect.value;
-  const batches = approvalBatches(plan);
-  const send: Record<string, unknown> = { method, approvals: batches.length, transactions: batches.flat().length, batches: [] as unknown[] };
-  results.send = send;
+  const batches: PlannedTx[][] = [];
+  for (let i = 0; i < remaining.length; i += MAX_TXS_PER_APPROVAL) batches.push(remaining.slice(i, i + MAX_TXS_PER_APPROVAL));
+  const send: Record<string, unknown> = { method, approvals: batches.length, transactions: remaining.length, batches: [] as unknown[] };
+  const sends = (results.sends ??= []) as unknown[];
+  sends.push(send);
   const allSignatures: string[] = [];
+  const sentTxs = new Set<PlannedTx>();
   for (let b = 0; b < batches.length; b++) {
     const label = batches.length > 1 ? ` (approval ${b + 1} of ${batches.length})` : "";
-    say(sendStatus, `Final simulation with a fresh blockhash${label}…`);
+    say(sendStatus, `Final simulation${label}…`);
     const fb = await finalTransactions(wallet, batches[b]);
     const entry: Record<string, unknown> = {
       transactions: fb.ready.length,
@@ -601,35 +631,52 @@ approveBtn.onclick = async () => {
     (send.batches as unknown[]).push(entry);
     if (!fb.ready.length) continue;
     const txs = fb.ready.map((f) => f.tx);
-    say(sendStatus, `Waiting for Phantom: ${txs.length} transactions${label}…`);
+    say(sendStatus, `Waiting for Phantom: ${txs.length} transactions${label}. Approve within about a minute.`);
     entry.requestedAt = new Date().toISOString();
     const t0 = performance.now();
     try {
       if (method === "phantom") {
         const { signatures } = await provider.signAndSendAllTransactions(txs, { maxRetries: 3 });
+        entry.approvalSeconds = Math.round((performance.now() - t0) / 100) / 10;
         entry.signatures = signatures;
         entry.notSentByPhantom = signatures.filter((x) => !x).length;
-        for (const x of signatures) if (x) allSignatures.push(x);
+        signatures.forEach((x, i) => {
+          if (!x) return;
+          allSignatures.push(x);
+          sentTxs.add(fb.ready[i].planned);
+        });
       } else {
         const signed = await provider.signAllTransactions(txs);
-        say(sendStatus, `Sending ${signed.length} transactions${label}…`);
-        const sent = [];
-        for (const tx of signed) {
-          const r = await sendSigned(tx);
+        entry.approvalSeconds = Math.round((performance.now() - t0) / 100) / 10;
+        const sent: Array<{ signature?: string; error?: string }> = [];
+        entry.sent = sent; // filled as we go, so a failure part-way still shows what went out
+        for (let i = 0; i < signed.length; i++) {
+          say(sendStatus, `Sending ${i + 1} of ${signed.length}${label}…`);
+          const r = await sendSigned(signed[i]);
           sent.push(r);
-          if (r.signature) allSignatures.push(r.signature);
+          if (r.signature) {
+            allSignatures.push(r.signature);
+            sentTxs.add(fb.ready[i].planned);
+          }
+          await sleep(250);
         }
-        entry.sent = sent;
       }
       entry.returnedAt = new Date().toISOString();
-      entry.approvalSeconds = Math.round((performance.now() - t0) / 100) / 10;
     } catch (e) {
       Object.assign(entry, errInfo(e));
-      say(sendStatus, `${entry.outcome}: ${entry.message}`, "error");
-      break; // stop here; nothing further is sent
+      if (entry.outcome === "cancelled") {
+        say(sendStatus, "Cancelled in Phantom. Nothing further is sent.", "error");
+        break;
+      }
+      // Anything else: record it and carry on with the next approval.
     }
+    renderResults();
   }
+  remaining = remaining.filter((t) => !sentTxs.has(t));
+  send.unsent = remaining.length;
+  approveBtn.textContent = remaining.length ? `Retry ${remaining.length} unsent transaction(s)` : "Approve in Phantom";
   busy(false);
+  approveBtn.disabled = remaining.length === 0;
   if (!allSignatures.length) {
     say(
       sendStatus,
@@ -640,12 +687,15 @@ approveBtn.onclick = async () => {
   }
   say(sendStatus, `${allSignatures.length} sent. Confirming…`);
   const statuses = await confirmAll(allSignatures);
+  send.signatures = allSignatures;
   send.statuses = statuses;
   send.confirmedAt = new Date().toISOString();
   const landed = statuses.filter((s) => s.status === "confirmed" || s.status === "finalized").length;
   const failed = statuses.filter((s) => s.status === "failed");
   sendStatus.replaceChildren(
-    el("p", { textContent: `${landed} of ${allSignatures.length} confirmed${failed.length ? `, ${failed.length} failed` : ""}.` }),
+    el("p", {
+      textContent: `${landed} of ${allSignatures.length} confirmed${failed.length ? `, ${failed.length} failed` : ""}.${remaining.length ? ` ${remaining.length} not sent: press Retry to send them.` : ""}`,
+    }),
     ...allSignatures.map((s, i) =>
       el("p", {}, el("a", { href: `https://solscan.io/tx/${s}`, target: "_blank", rel: "noopener noreferrer", textContent: `Transaction ${i + 1}` }), ` ${statuses[i]?.status ?? "?"}`),
     ),
@@ -669,7 +719,8 @@ async function confirmAll(signatures: string[]) {
           params: [signatures.slice(i, i + 100), { searchTransactionHistory: true }],
         }),
       });
-      const body = (await res.json()) as { result?: { value: Array<{ err: unknown; confirmationStatus?: string } | null> } };
+      if (!res.ok) continue; // rate limited or upstream hiccup: try again next round
+      const body = (await res.json().catch(() => ({}))) as { result?: { value: Array<{ err: unknown; confirmationStatus?: string } | null> } };
       body.result?.value.forEach((v, j) => {
         if (!v) return;
         status[i + j] = { status: v.err ? "failed" : (v.confirmationStatus ?? "processed"), err: v.err };
