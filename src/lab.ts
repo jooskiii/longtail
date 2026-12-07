@@ -91,7 +91,7 @@ async function probe() {
   const out = [];
   for (const r of list) {
     const b = await buildProbe(owner, r.items, r.opts);
-    out.push({ id: r.id, bytes: b?.bytes ?? null, ok: b?.sim.ok ?? false, err: b?.sim.err ?? "could not build", loadedBytes: b?.sim.loadedBytes ?? null });
+    out.push({ id: r.id, bytes: b?.bytes ?? null, ok: b?.sim.ok ?? false, err: b ? b.sim.err : "could not build", loadedBytes: b?.sim.loadedBytes ?? null });
   }
   return out;
 }
