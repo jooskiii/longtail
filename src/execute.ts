@@ -7,7 +7,7 @@ import { PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web
 import { fetchHoldings, fetchMintSupplies, fetchTokenAccounts, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
 import { splitByScope } from "./scope";
 import { computeUnitLimitIx, computeUnitPriceIx } from "./tx/instructions";
-import { finalTransactions, fetchRoutes, loadHoldings, planCleanup, type Plan } from "./tx/plan";
+import { approvalBatches, finalTransactions, fetchRoutes, loadHoldings, planCleanup, type Plan } from "./tx/plan";
 import { latestBlockhash } from "./tx/simulate";
 
 interface PhantomProvider {
@@ -80,7 +80,7 @@ connectBtn.onclick = async () => {
 
 // --- 2. stress test: one approval for N do-nothing transactions ---
 const sizeSelect = el("select");
-for (const n of [20, 50, 100, 200]) sizeSelect.append(el("option", { value: String(n), textContent: `${n} transactions` }));
+for (const n of [20, 25, 30, 40, 50, 100, 200]) sizeSelect.append(el("option", { value: String(n), textContent: `${n} transactions` }));
 const stressBtn = el("button", { textContent: "Ask Phantom to approve them", disabled: true });
 const stressStatus = el("p");
 const stressLog: Array<Record<string, unknown>> = [];
@@ -246,7 +246,9 @@ prepBtn.onclick = async () => {
     }),
     list,
   );
-  approveBtn.textContent = `Approve in Phantom (${ok.length} transactions)`;
+  const approvals = approvalBatches(plan).length;
+  approveBtn.textContent =
+    approvals > 1 ? `Approve in Phantom (${ok.length} transactions, ${approvals} approvals)` : `Approve in Phantom (${ok.length} transactions)`;
   approveBtn.disabled = ok.length === 0;
   prepBtn.disabled = false;
   say(stage, "Ready. Check the list, then approve.");
@@ -256,33 +258,43 @@ prepBtn.onclick = async () => {
 approveBtn.onclick = async () => {
   if (!provider || !wallet || !plan) return;
   approveBtn.disabled = true;
-  say(sendStatus, "Building with a fresh blockhash…");
-  const { txs } = await finalTransactions(wallet, plan);
-  say(sendStatus, `Waiting for Phantom (${txs.length} transactions)…`);
-  const t0 = performance.now();
-  const send: Record<string, unknown> = { transactions: txs.length };
+  const batches = approvalBatches(plan);
+  const send: Record<string, unknown> = { approvals: batches.length, transactions: batches.flat().length, batches: [] as unknown[] };
   results.send = send;
-  try {
-    const { signatures } = await provider.signAndSendAllTransactions(txs, { maxRetries: 3 });
-    send.approvalSeconds = Math.round((performance.now() - t0) / 100) / 10;
-    send.signatures = signatures;
-    say(sendStatus, `Approved. ${signatures.length} sent. Confirming…`);
-    const statuses = await confirmAll(signatures);
-    send.statuses = statuses;
-    const landed = statuses.filter((s) => s.status === "confirmed" || s.status === "finalized").length;
-    const failed = statuses.filter((s) => s.status === "failed");
-    sendStatus.replaceChildren(
-      el("p", { textContent: `${landed} of ${signatures.length} confirmed${failed.length ? `, ${failed.length} failed` : ""}.` }),
-      ...signatures.map((s, i) =>
-        el("p", {}, el("a", { href: `https://solscan.io/tx/${s}`, target: "_blank", rel: "noopener noreferrer", textContent: `Transaction ${i + 1}` }), ` ${statuses[i]?.status ?? "?"}`),
-      ),
-    );
-  } catch (e) {
-    const err = e as { code?: number; message?: string };
-    send.outcome = err.code === 4001 ? "rejected by user" : "error";
-    send.message = String(err.message ?? e).slice(0, 300);
-    say(sendStatus, `${send.outcome}: ${send.message}`, "error");
+  const allSignatures: string[] = [];
+  for (let b = 0; b < batches.length; b++) {
+    const label = batches.length > 1 ? ` (approval ${b + 1} of ${batches.length})` : "";
+    say(sendStatus, `Building with a fresh blockhash${label}…`);
+    const { txs } = await finalTransactions(wallet, batches[b]);
+    say(sendStatus, `Waiting for Phantom: ${txs.length} transactions${label}…`);
+    const t0 = performance.now();
+    const entry: Record<string, unknown> = { transactions: txs.length };
+    (send.batches as unknown[]).push(entry);
+    try {
+      const { signatures } = await provider.signAndSendAllTransactions(txs, { maxRetries: 3 });
+      entry.approvalSeconds = Math.round((performance.now() - t0) / 100) / 10;
+      entry.signatures = signatures;
+      allSignatures.push(...signatures);
+    } catch (e) {
+      const err = e as { code?: number; message?: string };
+      entry.outcome = err.code === 4001 ? "rejected by user" : "error";
+      entry.message = String(err.message ?? e).slice(0, 300);
+      say(sendStatus, `${entry.outcome}: ${entry.message}`, "error");
+      break; // stop here; nothing further is sent
+    }
   }
+  if (!allSignatures.length) return renderResults();
+  say(sendStatus, `${allSignatures.length} sent. Confirming…`);
+  const statuses = await confirmAll(allSignatures);
+  send.statuses = statuses;
+  const landed = statuses.filter((s) => s.status === "confirmed" || s.status === "finalized").length;
+  const failed = statuses.filter((s) => s.status === "failed");
+  sendStatus.replaceChildren(
+    el("p", { textContent: `${landed} of ${allSignatures.length} confirmed${failed.length ? `, ${failed.length} failed` : ""}.` }),
+    ...allSignatures.map((s, i) =>
+      el("p", {}, el("a", { href: `https://solscan.io/tx/${s}`, target: "_blank", rel: "noopener noreferrer", textContent: `Transaction ${i + 1}` }), ` ${statuses[i]?.status ?? "?"}`),
+    ),
+  );
   renderResults();
 };
 

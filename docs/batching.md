@@ -28,9 +28,24 @@ Only Jupiter, SPL Token, Token-2022, Compute Budget and the associated-token-acc
 - **Sales can leave dust**: 2 of 57 routes (a FluxBeam pool and a Raydium two-hop) sold slightly less than the full balance, which makes the close fail and takes the rest of its transaction down. Fix: simulate each transaction once with sold accounts left open, read the leftover, then burn exactly that before closing. After the fix, all 20 pass.
 - **Value**: sales return 0.0276 SOL on top of the 0.0938 SOL in deposits (0.121 SOL total vs 0.094 SOL for burning everything).
 
-## Still to confirm with a real wallet
+## Real wallet test (Phantom, 7 Dec 2026)
 
-- That Phantom (and the Wallet Standard multi-input `signAndSendTransaction`) shows ~20 transactions as one approval, any batch-size cap, and how its warnings look.
-- Timing: all transactions are built right before the approval prompt; one that expires is rebuilt.
+Page: `/execute.html`. One `signAndSendAllTransactions` call per approval.
+
+**Batch size (do-nothing transactions):**
+
+| Transactions in one approval | Phantom |
+|---|---|
+| 20 | Simulates fine. Shows the network fee (0.0001 SOL) and a "domain is new" notice. Approves and sends. |
+| 50, 100, 200 | "Failed to simulate the results of this request", with only "Confirm (unsafe)" offered. |
+
+So longtail caps each approval at **20 transactions** (`MAX_TXS_PER_APPROVAL`), and splits bigger cleanups into several approvals, each rebuilt with a fresh blockhash right before it is shown. The exact cap between 20 and 50 is still to be measured.
+
+**Real cleanup:** 9 tokens (8 sold, 1 burned, 1 sale leftover burned) packed into 4 transactions. Prepared in 28 s, approved once in 15 s, all 4 finalized, all 9 token accounts closed on-chain. Expected return: 0.0159 SOL from sales + 0.0134 SOL of deposits, minus about 0.00003 SOL in fees.
+
+## Still to confirm
+
+- The exact batch cap (25 / 30 / 40), and whether real sale transactions hit it sooner than do-nothing ones.
+- A near-cap real batch (about 20 sale transactions in one approval).
 - Preparation speed: fetching 57 routes took several minutes because of our 20-per-minute swap limit and Jupiter's 1-request-per-second free key. Asking Jupiter once per token at its default route size (instead of trying a small route first) halves the calls.
 - Transaction v1 (4,096 bytes) would roughly triple sales per transaction once wallets support it.

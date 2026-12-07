@@ -177,19 +177,33 @@ export async function planCleanup(
 }
 
 /**
- * Recompile the simulated transactions with a fresh blockhash and a compute
- * limit sized from simulation, ready for the wallet. Only transactions that
- * passed simulation are included.
+ * Phantom simulates a batch of up to 20 transactions cleanly; at 50 it shows
+ * "Failed to simulate" and only offers an unsafe confirm (tested 7 Dec 2026).
+ */
+export const MAX_TXS_PER_APPROVAL = 20;
+
+/** Split the transactions that passed simulation into wallet-sized approvals. */
+export function approvalBatches(plan: Plan, size = MAX_TXS_PER_APPROVAL): PlannedTx[][] {
+  const ok = plan.transactions.filter((t) => t.sim.ok);
+  const out: PlannedTx[][] = [];
+  for (let i = 0; i < ok.length; i += size) out.push(ok.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Recompile simulated transactions with a fresh blockhash and a compute limit
+ * sized from simulation, ready for the wallet. Call right before each approval
+ * so a slow earlier approval can't leave later transactions expired.
  */
 export async function finalTransactions(
   owner: PublicKey,
-  plan: Plan,
+  transactions: PlannedTx[],
   microLamports = 25_000n,
 ): Promise<{ txs: VersionedTransaction[]; packed: Packed[] }> {
   const blockhash = await latestBlockhash();
   const txs: VersionedTransaction[] = [];
   const packed: Packed[] = [];
-  for (const t of plan.transactions) {
+  for (const t of transactions) {
     if (!t.sim.ok) continue;
     const units = Math.min(1_400_000, Math.ceil((t.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
     const p = compile(t.items, owner, blockhash, { computeUnits: units, microLamports });
