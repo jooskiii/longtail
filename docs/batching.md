@@ -79,6 +79,15 @@ With every transaction under the cap, a sign-only batch of the first N planned t
 
 Two burn-only transactions that are each clean alone are flagged together. So Phantom flags any multi-transaction request whose transactions change state, which is the one-approval design itself. Still to check: whether `signAndSendAllTransactions` behaves the same (the size probes used sign-only requests), other wallets, and Phantom's dApp review.
 
+### Full real cleanup under the cap (7 Dec 2026, warnings clicked through)
+
+| Run | Tokens | Transactions | Approvals | Result |
+|---|---|---|---|---|
+| 1 | 18 sent of 73 planned | 8 of 20 signed | 1 | 8 finalized; the RPC provider then rate-limited `sendTransaction` and the page stopped (fixed: paced sends with retry, a failure no longer stops the run, unsent transactions can be retried) |
+| 2 | 53 (32 sold, 21 burned) | 20 | 1 | All 20 sent and finalized. Phantom approval 8.6 s (warning screens clicked through), all sent and confirmed about 23 s after the request |
+
+Together: 71 Dead-labelled tokens cleaned and their accounts closed; the wallet's SOL rose by about 0.138 SOL.
+
 ## Failures the planner now absorbs
 
 - **A broken sale route** (one Jupiter route failed on-chain even alone) used to fail its whole transaction. Every token from a failed transaction is now simulated on its own; a sale that still fails is burned instead, and the rest is repacked.
