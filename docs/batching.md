@@ -37,15 +37,15 @@ Page: `/execute.html`. One `signAndSendAllTransactions` call per approval.
 | Transactions in one approval | Phantom |
 |---|---|
 | 20 | Simulates fine. Shows the network fee (0.0001 SOL) and a "domain is new" notice. Approves and sends. |
-| 50, 100, 200 | "Failed to simulate the results of this request", with only "Confirm (unsafe)" offered. |
+| 25, 50, 100, 200 | "Failed to simulate the results of this request", with only "Confirm (unsafe)" offered. |
 
-So longtail caps each approval at **20 transactions** (`MAX_TXS_PER_APPROVAL`), and splits bigger cleanups into several approvals, each rebuilt with a fresh blockhash right before it is shown. The exact cap between 20 and 50 is still to be measured.
+So longtail caps each approval at **20 transactions** (`MAX_TXS_PER_APPROVAL`), and splits bigger cleanups into several approvals, each rebuilt with a fresh blockhash right before it is shown. The cap sits between 20 and 24. Phantom's docs don't state a number, so it was measured here and may change.
 
 **Real cleanup:** 9 tokens (8 sold, 1 burned, 1 sale leftover burned) packed into 4 transactions. Prepared in 28 s, approved once in 15 s, all 4 finalized, all 9 token accounts closed on-chain. Expected return: 0.0159 SOL from sales + 0.0134 SOL of deposits, minus about 0.00003 SOL in fees.
 
 ## Still to confirm
 
-- The exact batch cap (25 / 30 / 40), and whether real sale transactions hit it sooner than do-nothing ones.
+- Whether real sale transactions hit the cap sooner than do-nothing ones.
 - A near-cap real batch (about 20 sale transactions in one approval).
 - Preparation speed: fetching 57 routes took several minutes because of our 20-per-minute swap limit and Jupiter's 1-request-per-second free key. Asking Jupiter once per token at its default route size (instead of trying a small route first) halves the calls.
 - Transaction v1 (4,096 bytes) would roughly triple sales per transaction once wallets support it.
