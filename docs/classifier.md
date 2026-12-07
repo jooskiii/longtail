@@ -20,13 +20,13 @@ Anything else is **Not classified**, with the reason shown: no CoinGecko data, s
 | Label | Classified Dead | Notes |
 |---|---|---|
 | Keep (12) | **0** | No false positives. Without the veto, 2 Keeps (an old staking receipt and a vault token, both untraded for 600+ days) would have been called Dead. |
-| Dead (63) | 26 (41%) | Missed: 28 still trade $8–$11k a month (dust bots, slow bleed), 9 vetoed by mint authority, 1 has no CoinGecko data. |
+| Dead (63) | 26 (41%) | Missed: 24 still trade $8–$11k a month (dust bots, slow bleed), 12 vetoed by mint authority, 1 has no CoinGecko data. |
 | Not sure (31) | 1 | A Token-2022 token with $0 volume in 30 days. |
 
 ## What the data showed
 
 - "Last trade" alone is unreliable. Dead tokens' last trades are often dust sells (11¢ and 22¢, seven seconds apart, from one wallet clearing out), and some listed tokens show same-second buy/sell pairs under 4¢ from bots. Volume over 30 days separates them; trade count does not.
-- Being listed on CoinGecko does not mean alive: 12 of the 63 tokens labelled Dead are listed coins.
+- Being listed on CoinGecko does not mean alive: 14 of the 63 tokens labelled Dead are listed coins.
 - CoinGecko prices go stale on dead pools. Two tokens priced at a few cents would sell for 1–2% of that. Always quote with Jupiter before showing "you'd get".
 - Wallet PnL (`/onchain/wallets/{addr}/pnl`) works on Solana but only covers tokens the wallet actually bought or sold (15 of 87 priced tokens here), not airdrops.
 
