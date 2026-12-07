@@ -334,36 +334,50 @@ const loadedLimit = (measured: number | null) =>
     : Math.min(MAX_LOADED_ACCOUNTS_DATA_BYTES, Math.ceil(measured * 1.25) + 1024 * 1024);
 
 /**
- * Recompile simulated transactions with a fresh blockhash, a compute limit and
- * a loaded-data limit sized from simulation, then simulate each final
- * transaction again and leave out any that would fail. Phantom's guidance for
- * its "could be malicious" warning is to send only transactions that simulate
- * cleanly with explicit limits. Call right before each approval: the blockhash
- * expires about a minute after it is fetched.
+ * Recompile simulated transactions with a compute limit and a loaded-data
+ * limit sized from simulation, simulate each final transaction again and
+ * leave out any that would fail (Phantom's guidance for its "could be
+ * malicious" warning). The blockhash is fetched last, after all simulation,
+ * so its whole lifetime (about a minute) is left for the wallet approval.
+ * Simulation replaces the blockhash anyway, so it can't go stale here.
  */
 export async function finalTransactions(
   owner: PublicKey,
   transactions: PlannedTx[],
   microLamports = 25_000n,
 ): Promise<FinalBatch> {
-  const blockhash = await latestBlockhashInfo();
-  const ready: FinalTx[] = [];
+  const simHash = await latestBlockhash();
+  const checked: Array<{ planned: PlannedTx; computeUnits: number; loadedBytesLimit: number; sim: SimulationResult }> = [];
   const dropped: FinalBatch["dropped"] = [];
   for (const planned of transactions) {
     if (!planned.sim.ok) continue;
     const computeUnits = Math.min(1_400_000, Math.ceil((planned.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
     const loadedBytesLimit = loadedLimit(planned.sim.loadedBytes);
-    const packed = compile(planned.items, owner, blockhash.blockhash, { computeUnits, microLamports, loadedBytes: loadedBytesLimit });
-    if (!packed) {
+    const draft = compile(planned.items, owner, simHash, { computeUnits, microLamports, loadedBytes: loadedBytesLimit });
+    if (!draft) {
       dropped.push({ planned, sim: null, why: "no longer fits in one transaction" });
       continue;
     }
-    const sim = await simulate(packed.message);
+    const sim = await simulate(draft.message);
     if (!sim.ok) {
       dropped.push({ planned, sim, why: "failed the final simulation" });
       continue;
     }
-    ready.push({ tx: new VersionedTransaction(packed.message), packed, planned, computeUnits, loadedBytesLimit, sim });
+    checked.push({ planned, computeUnits, loadedBytesLimit, sim });
+  }
+  const blockhash = await latestBlockhashInfo();
+  const ready: FinalTx[] = [];
+  for (const c of checked) {
+    const packed = compile(c.planned.items, owner, blockhash.blockhash, {
+      computeUnits: c.computeUnits,
+      microLamports,
+      loadedBytes: c.loadedBytesLimit,
+    });
+    if (!packed) {
+      dropped.push({ planned: c.planned, sim: c.sim, why: "no longer fits in one transaction" });
+      continue;
+    }
+    ready.push({ tx: new VersionedTransaction(packed.message), packed, ...c });
   }
   return { ready, dropped, blockhash };
 }
