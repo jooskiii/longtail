@@ -133,27 +133,32 @@ export function compile(items: Item[], owner: PublicKey, blockhash: string, opts
   }
 }
 
-const fits = (p: Packed | null): p is Packed => !!p && p.bytes <= MAX_TX_BYTES && p.accounts <= MAX_TX_ACCOUNTS;
+const fits = (p: Packed | null, maxBytes: number): p is Packed => !!p && p.bytes <= maxBytes && p.accounts <= MAX_TX_ACCOUNTS;
 
 /**
- * First-fit packing: each item goes into the first transaction it fits in,
+ * First-fit packing under `maxBytes`: each item goes into the first transaction it fits in,
  * otherwise starts a new one. Items that don't fit even alone are returned
  * separately (they'd need a smaller route).
  */
-export function pack(items: Item[], owner: PublicKey, blockhash: string): { packed: Packed[]; tooBig: Item[] } {
+export function pack(
+  items: Item[],
+  owner: PublicKey,
+  blockhash: string,
+  maxBytes = MAX_TX_BYTES,
+): { packed: Packed[]; tooBig: Item[] } {
   const bins: Item[][] = [];
   const tooBig: Item[] = [];
   for (const item of items) {
     let placed = false;
     for (const bin of bins) {
-      if (fits(compile([...bin, item], owner, blockhash))) {
+      if (fits(compile([...bin, item], owner, blockhash), maxBytes)) {
         bin.push(item);
         placed = true;
         break;
       }
     }
     if (placed) continue;
-    if (fits(compile([item], owner, blockhash))) bins.push([item]);
+    if (fits(compile([item], owner, blockhash), maxBytes)) bins.push([item]);
     else tooBig.push(item);
   }
   return { packed: bins.map((b) => compile(b, owner, blockhash)!), tooBig };

@@ -380,16 +380,19 @@ export interface ProbeRecipe {
 /**
  * Probe sets. Set 1 changes one ingredient at a time (7 Dec: all yellow except
  * the largest planned transaction, which was red). Set 2 separates what that
- * transaction adds: size, more than one sale, and multi-hop routes.
+ * transaction adds (7 Dec: burns yellow at 744 bytes, red at 1,174; one
+ * multi-pool sale and two sales yellow at ~745): size is the trigger. Set 3
+ * steps up in size to find how much room Phantom needs.
  */
 export function probeRecipes(
   plan: Plan,
   owner: PublicKey,
   blockhash: string,
   nameOf: (i: Item) => string,
-  set: 1 | 2 = 2,
+  set: 1 | 2 | 3 = 3,
 ): ProbeRecipe[] {
   if (set === 2) return probeSet2(plan, owner, blockhash, nameOf);
+  if (set === 3) return probeSet3(plan, owner, blockhash);
   const okTxs = plan.transactions.filter((t) => t.sim.ok);
   const items = okTxs.flatMap((t) => t.items);
   const sells = items.filter((i): i is SellItem => i.kind === "sell");
@@ -434,5 +437,22 @@ function probeSet2(plan: Plan, owner: PublicKey, blockhash: string, nameOf: (i: 
     list.push({ id: "two-sales", what: `Two single-pool sales together (${nameOf(singleHop[0])}, ${nameOf(singleHop[1])})`, items: singleHop.slice(0, 2) });
   }
   if (biggest) list.push({ id: "biggest", what: "Largest planned transaction (control, was red)", items: biggest.items });
+  return list;
+}
+
+function probeSet3(plan: Plan, owner: PublicKey, blockhash: string): ProbeRecipe[] {
+  const items = plan.transactions.filter((t) => t.sim.ok).flatMap((t) => t.items);
+  const burns = items.filter((i) => i.kind === "burn");
+  const list: ProbeRecipe[] = [];
+  // Burns only: each adds about 86 bytes and one closed account.
+  for (const n of [7, 8, 9, 10]) {
+    if (burns.length >= n) list.push({ id: `burns-${n}`, what: `${n} burns`, items: burns.slice(0, n) });
+  }
+  // Sales and burns packed under a cap: the largest transaction that fits.
+  for (const cap of [850, 950, 1050]) {
+    const bins = pack(items, owner, blockhash, cap).packed.filter((p) => p.items.some((i) => i.kind === "sell"));
+    const largest = bins.sort((a, b) => b.bytes - a.bytes)[0];
+    if (largest) list.push({ id: `mixed-under-${cap}`, what: `Sales and burns packed under ${cap} bytes`, items: largest.items });
+  }
   return list;
 }

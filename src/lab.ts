@@ -85,7 +85,7 @@ async function run(mints: string[], labels: Record<string, string> = {}) {
 }
 
 /** Build and simulate the wallet page's probe set for the last run (never signed). */
-async function probe(set: 1 | 2 = 2) {
+async function probe(set: 1 | 2 | 3 = 3) {
   if (!owner || !lastPlan) throw new Error("run first");
   const list = probeRecipes(lastPlan, owner, await latestBlockhash(), (i) => i.mint.toBase58().slice(0, 4), set);
   const out = [];

@@ -166,6 +166,7 @@ probeMethod.append(
 );
 const probeSet = el("select");
 probeSet.append(
+  el("option", { value: "3", textContent: "Set 3: how much room Phantom needs" }),
   el("option", { value: "2", textContent: "Set 2: size, two sales, multi-pool routes" }),
   el("option", { value: "1", textContent: "Set 1: one ingredient at a time" }),
 );
@@ -445,7 +446,7 @@ probeBtn.onclick = async () => {
   if (!provider || !wallet || !plan) return;
   busy(true);
   const name = (i: Item) => labels.get(i.mint.toBase58()) ?? i.mint.toBase58().slice(0, 6);
-  const list = probeRecipes(plan, wallet, await latestBlockhash(), name, probeSet.value === "1" ? 1 : 2);
+  const list = probeRecipes(plan, wallet, await latestBlockhash(), name, Number(probeSet.value) as 1 | 2 | 3);
   const sending = probeMethod.value === "send";
   const run: Record<string, unknown> = { set: probeSet.value, method: probeMethod.value, startedAt: new Date().toISOString(), each: [] as unknown[] };
   probes.push(run);
