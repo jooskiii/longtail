@@ -377,8 +377,19 @@ export interface ProbeRecipe {
   opts?: { loadedLimit?: boolean; closeSold?: boolean };
 }
 
-/** The probe set: each recipe changes one ingredient of a cleanup transaction. */
-export function probeRecipes(plan: Plan, owner: PublicKey, blockhash: string, nameOf: (i: Item) => string): ProbeRecipe[] {
+/**
+ * Probe sets. Set 1 changes one ingredient at a time (7 Dec: all yellow except
+ * the largest planned transaction, which was red). Set 2 separates what that
+ * transaction adds: size, more than one sale, and multi-hop routes.
+ */
+export function probeRecipes(
+  plan: Plan,
+  owner: PublicKey,
+  blockhash: string,
+  nameOf: (i: Item) => string,
+  set: 1 | 2 = 2,
+): ProbeRecipe[] {
+  if (set === 2) return probeSet2(plan, owner, blockhash, nameOf);
   const okTxs = plan.transactions.filter((t) => t.sim.ok);
   const items = okTxs.flatMap((t) => t.items);
   const sells = items.filter((i): i is SellItem => i.kind === "sell");
@@ -402,5 +413,26 @@ export function probeRecipes(plan: Plan, owner: PublicKey, blockhash: string, na
   }
   if (burnBin && burnBin.length > 1) list.push({ id: "burns-full", what: `${burnBin.length} burns in one transaction, no sales`, items: burnBin });
   if (biggest) list.push({ id: "biggest", what: "Largest planned transaction", items: biggest.items });
+  return list;
+}
+
+function probeSet2(plan: Plan, owner: PublicKey, blockhash: string, nameOf: (i: Item) => string): ProbeRecipe[] {
+  const okTxs = plan.transactions.filter((t) => t.sim.ok);
+  const items = okTxs.flatMap((t) => t.items);
+  const sells = items.filter((i): i is SellItem => i.kind === "sell");
+  const burns = items.filter((i) => i.kind === "burn");
+  const multiHop = sells.find((s) => s.build.route.includes(">"));
+  const singleHop = sells.filter((s) => !s.build.route.includes(">"));
+  const fullBurns = burns.length > 6 ? pack(burns, owner, blockhash).packed[0]?.items : undefined;
+  const biggest = [...okTxs].sort((a, b) => b.bytes - a.bytes)[0];
+  const list: ProbeRecipe[] = [];
+  if (burns.length >= 3) list.push({ id: "burns-3", what: "3 burns, small transaction", items: burns.slice(0, 3) });
+  if (burns.length >= 6) list.push({ id: "burns-6", what: "6 burns, medium transaction", items: burns.slice(0, 6) });
+  if (fullBurns && fullBurns.length > 6) list.push({ id: "burns-full", what: `${fullBurns.length} burns, near the size limit`, items: fullBurns });
+  if (multiHop) list.push({ id: "sell-multihop", what: `One multi-pool sale on its own (${nameOf(multiHop)})`, items: [multiHop] });
+  if (singleHop.length >= 2) {
+    list.push({ id: "two-sales", what: `Two single-pool sales together (${nameOf(singleHop[0])}, ${nameOf(singleHop[1])})`, items: singleHop.slice(0, 2) });
+  }
+  if (biggest) list.push({ id: "biggest", what: "Largest planned transaction (control, was red)", items: biggest.items });
   return list;
 }

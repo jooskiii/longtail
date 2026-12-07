@@ -164,6 +164,11 @@ probeMethod.append(
   el("option", { value: "sign", textContent: "Sign only: nothing is sent" }),
   el("option", { value: "send", textContent: "Sign and send: press Cancel, approving really sends" }),
 );
+const probeSet = el("select");
+probeSet.append(
+  el("option", { value: "2", textContent: "Set 2: size, two sales, multi-pool routes" }),
+  el("option", { value: "1", textContent: "Set 1: one ingredient at a time" }),
+);
 const probeBtn = el("button", { textContent: "Probe Phantom's warning", disabled: true });
 const probeStatus = el("div");
 const methodSelect = el("select");
@@ -201,6 +206,7 @@ realBox.append(
     textContent:
       "Up to 8 small transactions, each changing one thing: empty, one burn, one sale, with and without the data limit, many burns, the largest planned transaction. Press Cancel on each and say which warning Phantom showed.",
   }),
+  probeSet,
   probeMethod,
   probeBtn,
   probeStatus,
@@ -439,9 +445,9 @@ probeBtn.onclick = async () => {
   if (!provider || !wallet || !plan) return;
   busy(true);
   const name = (i: Item) => labels.get(i.mint.toBase58()) ?? i.mint.toBase58().slice(0, 6);
-  const list = probeRecipes(plan, wallet, await latestBlockhash(), name);
+  const list = probeRecipes(plan, wallet, await latestBlockhash(), name, probeSet.value === "1" ? 1 : 2);
   const sending = probeMethod.value === "send";
-  const run: Record<string, unknown> = { method: probeMethod.value, startedAt: new Date().toISOString(), each: [] as unknown[] };
+  const run: Record<string, unknown> = { set: probeSet.value, method: probeMethod.value, startedAt: new Date().toISOString(), each: [] as unknown[] };
   probes.push(run);
   const each = run.each as Array<Record<string, unknown>>;
   for (let i = 0; i < list.length; i++) {
