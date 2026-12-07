@@ -4,7 +4,7 @@
 // console call has a time limit.
 import { PublicKey } from "@solana/web3.js";
 import { fetchSellBuild, type BuildResult } from "./tx/jupiter";
-import { loadHoldings, planCleanup, type Holding } from "./tx/plan";
+import { approvalBatches, finalTransactions, loadHoldings, planCleanup, type Holding } from "./tx/plan";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let owner: PublicKey | null = null;
@@ -40,7 +40,19 @@ async function run(mints: string[], labels: Record<string, string> = {}) {
   if (!owner) throw new Error("loadAccounts first");
   const plan = await planCleanup(owner, holdings, routes, mints);
   const name = (m: string) => labels[m] ?? m.slice(0, 4);
+  // The same last step the wallet page runs: fresh blockhash, explicit limits, simulate again.
+  const final = await finalTransactions(owner, approvalBatches(plan).flat());
   return {
+    final: {
+      ready: final.ready.map((f) => ({
+        bytes: f.packed.bytes,
+        computeUnits: f.computeUnits,
+        unitsConsumed: f.sim.unitsConsumed,
+        loadedBytes: f.sim.loadedBytes,
+        loadedBytesLimit: f.loadedBytesLimit,
+      })),
+      dropped: final.dropped.map((d) => ({ why: d.why, err: d.sim?.err ?? null, logsTail: d.sim?.logsTail ?? [] })),
+    },
     transactions: plan.transactions.map((t) => ({
       sells: t.items.filter((i) => i.kind === "sell").map((i) => name(i.mint.toBase58())),
       burns: t.items.filter((i) => i.kind === "burn").map((i) => name(i.mint.toBase58())),

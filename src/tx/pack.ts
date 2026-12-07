@@ -9,7 +9,14 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { Buffer } from "buffer";
-import { burnIx, closeAccountIx, computeUnitLimitIx, computeUnitPriceIx } from "./instructions";
+import {
+  burnIx,
+  closeAccountIx,
+  computeUnitLimitIx,
+  computeUnitPriceIx,
+  loadedAccountsDataSizeLimitIx,
+  MAX_LOADED_ACCOUNTS_DATA_BYTES,
+} from "./instructions";
 import type { SellBuild } from "./jupiter";
 
 export const MAX_TX_BYTES = 1232;
@@ -50,19 +57,26 @@ const ixKey = (ix: TransactionInstruction) =>
 
 /**
  * Order inside one transaction:
- *   compute budget → every sale's setup (deduplicated, e.g. one wrapped-SOL account)
+ *   compute budget (units, price, loaded-data limit) → every sale's setup (deduplicated, e.g. one wrapped-SOL account)
  *   → swaps → burns (incl. any sale leftovers) → close each emptied token account
  *   → sale cleanup (unwrap SOL once).
  */
 export interface CompileOptions {
   computeUnits?: number;
   microLamports?: bigint;
+  /** Loaded-account-data limit; always present so packed sizes match the final transaction. */
+  loadedBytes?: number;
   /** false = leave sold accounts open (used to probe what a sale leaves behind). */
   closeSold?: boolean;
 }
 
 export function instructionsFor(items: Item[], owner: PublicKey, opts: CompileOptions = {}) {
-  const { computeUnits = MAX_COMPUTE_UNITS, microLamports = 1_000n, closeSold = true } = opts;
+  const {
+    computeUnits = MAX_COMPUTE_UNITS,
+    microLamports = 1_000n,
+    loadedBytes = MAX_LOADED_ACCOUNTS_DATA_BYTES,
+    closeSold = true,
+  } = opts;
   const seen = new Set<string>();
   const dedupe = (list: TransactionInstruction[]) =>
     list.filter((ix) => {
@@ -76,6 +90,7 @@ export function instructionsFor(items: Item[], owner: PublicKey, opts: CompileOp
   return [
     computeUnitLimitIx(computeUnits),
     computeUnitPriceIx(microLamports),
+    loadedAccountsDataSizeLimitIx(loadedBytes),
     ...dedupe(sells.flatMap((s) => s.build.setup)),
     ...sells.map((s) => s.build.swap),
     ...burns.map((b) => burnIx(b.account, b.mint, owner, b.amount, b.program)),

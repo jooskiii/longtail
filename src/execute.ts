@@ -4,10 +4,20 @@
 // transactions as fit, approved once.
 import "./styles.css";
 import { PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { Buffer } from "buffer";
 import { fetchHoldings, fetchMintSupplies, fetchTokenAccounts, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
 import { splitByScope } from "./scope";
 import { computeUnitLimitIx, computeUnitPriceIx } from "./tx/instructions";
-import { approvalBatches, finalTransactions, fetchRoutes, loadHoldings, planCleanup, type Plan } from "./tx/plan";
+import {
+  approvalBatches,
+  finalTransactions,
+  fetchRoutes,
+  loadHoldings,
+  planCleanup,
+  type FinalBatch,
+  type Plan,
+  type PlannedTx,
+} from "./tx/plan";
 import { latestBlockhash } from "./tx/simulate";
 
 interface PhantomProvider {
@@ -17,7 +27,9 @@ interface PhantomProvider {
   signAndSendAllTransactions(
     txs: VersionedTransaction[],
     opts?: { skipPreflight?: boolean; maxRetries?: number },
-  ): Promise<{ signatures: string[] }>;
+  ): Promise<{ signatures: Array<string | null> }>;
+  signTransaction(tx: VersionedTransaction): Promise<VersionedTransaction>;
+  signAllTransactions(txs: VersionedTransaction[]): Promise<VersionedTransaction[]>;
 }
 declare global {
   interface Window {
@@ -139,6 +151,14 @@ const prepBtn = el("button", { textContent: "Prepare", disabled: true });
 const progress = el("progress", { max: 1, value: 0 });
 const stage = el("p", { className: "muted" });
 const summary = el("div");
+const checkAllBtn = el("button", { textContent: "Check in Phantom: all at once", disabled: true });
+const checkEachBtn = el("button", { textContent: "Check in Phantom: one at a time", disabled: true });
+const checkStatus = el("div");
+const methodSelect = el("select");
+methodSelect.append(
+  el("option", { value: "phantom", textContent: "Phantom signs and sends" }),
+  el("option", { value: "longtail", textContent: "Phantom signs, longtail checks and sends" }),
+);
 const approveBtn = el("button", { textContent: "Approve in Phantom", disabled: true });
 const sendStatus = el("div");
 realBox.append(
@@ -154,6 +174,17 @@ realBox.append(
   progress,
   stage,
   summary,
+  el("h3", { textContent: "Check first (sends nothing)" }),
+  el("p", {
+    className: "muted",
+    textContent:
+      "Phantom asks you to sign, shows its warnings, and you press Cancel. Even if you approve, this page throws the signature away and sends nothing. After each one, say which warning Phantom showed.",
+  }),
+  checkAllBtn,
+  checkEachBtn,
+  checkStatus,
+  el("h3", { textContent: "Send for real" }),
+  methodSelect,
   approveBtn,
   sendStatus,
 );
@@ -197,6 +228,23 @@ loadBtn.onclick = async () => {
   say(stage, `${rows.length} fungible tokens. Tick the ones to clean up.`);
 };
 
+/** What a planned transaction holds, for the results JSON (mints are public; labels are untrusted text). */
+function describeTx(t: PlannedTx, i: number) {
+  const pick = (kind: "sell" | "burn") =>
+    t.items.filter((x) => x.kind === kind).map((x) => ({ mint: x.mint.toBase58(), label: labels.get(x.mint.toBase58()) ?? "" }));
+  return {
+    n: i + 1,
+    sells: pick("sell"),
+    burns: pick("burn"),
+    bytes: t.bytes,
+    accounts: t.accounts,
+    units: t.sim.unitsConsumed,
+    loadedBytes: t.sim.loadedBytes,
+    simulated: t.sim.ok ? "ok" : "failed",
+    ...(t.sim.ok ? {} : { err: t.sim.err, logs: t.sim.logsTail }),
+  };
+}
+
 prepBtn.onclick = async () => {
   if (!wallet) return;
   prepBtn.disabled = true;
@@ -228,6 +276,8 @@ prepBtn.onclick = async () => {
     depositSol: sol(plan.depositLamports),
     feeSol: sol(feeLamports),
     prepSeconds,
+    preparedAt: new Date().toISOString(),
+    txs: plan.transactions.map((t, i) => describeTx(t, i)),
   };
   const name = (m: string) => labels.get(m) ?? m.slice(0, 6);
   const list = el("ol");
@@ -250,43 +300,186 @@ prepBtn.onclick = async () => {
   approveBtn.textContent =
     approvals > 1 ? `Approve in Phantom (${ok.length} transactions, ${approvals} approvals)` : `Approve in Phantom (${ok.length} transactions)`;
   approveBtn.disabled = ok.length === 0;
+  checkAllBtn.disabled = ok.length === 0;
+  checkEachBtn.disabled = ok.length === 0;
   prepBtn.disabled = false;
   say(stage, "Ready. Check the list, then approve.");
   renderResults();
 };
 
+// --- checks: Phantom shows its warnings, nothing is sent ---
+const checks: Array<Record<string, unknown>> = [];
+results.checks = checks;
+const WARNINGS = ["Red: could be malicious", "Failed to simulate", "Yellow only: domain is new", "No warning"];
+const busy = (on: boolean) => {
+  for (const b of [checkAllBtn, checkEachBtn, approveBtn, prepBtn]) b.disabled = on;
+};
+
+/** Ask the user a question on the page; resolves with the button they press. */
+function ask(target: HTMLElement, question: string, options: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const row = el("p", {}, `${question} `);
+    for (const o of options) {
+      const btn = el("button", { textContent: o });
+      btn.onclick = () => {
+        row.remove();
+        resolve(o);
+      };
+      row.append(btn);
+    }
+    target.append(row);
+  });
+}
+
+const errInfo = (e: unknown) => {
+  const err = e as { code?: number; message?: string };
+  return { outcome: err.code === 4001 ? "cancelled" : "error", message: String(err.message ?? e).slice(0, 300) };
+};
+const dropInfo = (fb: FinalBatch) => fb.dropped.map((d) => ({ why: d.why, err: d.sim?.err ?? null, logs: d.sim?.logsTail ?? [] }));
+
+checkAllBtn.onclick = async () => {
+  if (!provider || !wallet || !plan) return;
+  busy(true);
+  const batch = approvalBatches(plan)[0] ?? [];
+  say(checkStatus, `Final simulation of ${batch.length} transactions…`);
+  const fb = await finalTransactions(wallet, batch);
+  const entry: Record<string, unknown> = { mode: "all at once", transactions: fb.ready.length, dropped: dropInfo(fb), requestedAt: new Date().toISOString() };
+  checks.push(entry);
+  say(checkStatus, `Phantom is asking to sign ${fb.ready.length} transactions. Note any warning, then press Cancel.`);
+  const t0 = performance.now();
+  try {
+    await provider.signAllTransactions(fb.ready.map((f) => f.tx));
+    entry.outcome = "signed, discarded, nothing sent";
+  } catch (e) {
+    Object.assign(entry, errInfo(e));
+  }
+  entry.seconds = Math.round((performance.now() - t0) / 100) / 10;
+  say(checkStatus, "");
+  entry.warning = await ask(checkStatus, "Which warning did Phantom show?", WARNINGS);
+  say(checkStatus, `Recorded: ${entry.warning}.`);
+  busy(false);
+  renderResults();
+};
+
+checkEachBtn.onclick = async () => {
+  if (!provider || !wallet || !plan) return;
+  busy(true);
+  const all = approvalBatches(plan).flat();
+  const entry: Record<string, unknown> = { mode: "one at a time", startedAt: new Date().toISOString(), each: [] as unknown[] };
+  checks.push(entry);
+  const each = entry.each as Array<Record<string, unknown>>;
+  const name = (m: string) => labels.get(m) ?? m.slice(0, 6);
+  for (let i = 0; i < all.length; i++) {
+    const t = all[i];
+    const n = plan.transactions.indexOf(t) + 1;
+    const contents = `sell ${t.items.filter((x) => x.kind === "sell").map((x) => name(x.mint.toBase58())).join(", ") || "none"}; burn ${t.items.filter((x) => x.kind === "burn").map((x) => name(x.mint.toBase58())).join(", ") || "none"}`;
+    say(checkStatus, `Transaction ${i + 1} of ${all.length}: final simulation…`);
+    // A fresh blockhash per transaction, so a slow check can't leave later ones expired.
+    const fb = await finalTransactions(wallet, [t]);
+    const row: Record<string, unknown> = { n, bytes: fb.ready[0]?.packed.bytes ?? t.bytes, loadedBytes: fb.ready[0]?.sim.loadedBytes ?? null };
+    each.push(row);
+    if (!fb.ready.length) {
+      row.dropped = dropInfo(fb);
+      continue;
+    }
+    say(checkStatus, `Transaction ${i + 1} of ${all.length} (${contents}). Note any warning in Phantom, then press Cancel.`);
+    try {
+      await provider.signTransaction(fb.ready[0].tx);
+      row.outcome = "signed, discarded, nothing sent";
+    } catch (e) {
+      Object.assign(row, errInfo(e));
+    }
+    say(checkStatus, "");
+    const answer = await ask(checkStatus, `Transaction ${i + 1} of ${all.length}: which warning did Phantom show?`, [...WARNINGS, "Stop checking"]);
+    if (answer === "Stop checking") break;
+    row.warning = answer;
+    renderResults();
+  }
+  const red = each.filter((r) => r.warning === WARNINGS[0]).length;
+  say(checkStatus, `Checked ${each.length}. Red warning on ${red}.`);
+  busy(false);
+  renderResults();
+};
+
+// --- send for real ---
+async function sendSigned(tx: VersionedTransaction): Promise<{ signature?: string; error?: string }> {
+  const res = await fetch("/api/rpc", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "sendTransaction",
+      // Preflight on: the node simulates once more and refuses anything that would fail.
+      params: [Buffer.from(tx.serialize()).toString("base64"), { encoding: "base64", skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 }],
+    }),
+  });
+  const body = (await res.json()) as { result?: string; error?: { message?: string } };
+  return body.result ? { signature: body.result } : { error: String(body.error?.message ?? `HTTP ${res.status}`).slice(0, 300) };
+}
+
 approveBtn.onclick = async () => {
   if (!provider || !wallet || !plan) return;
-  approveBtn.disabled = true;
+  busy(true);
+  const method = methodSelect.value;
   const batches = approvalBatches(plan);
-  const send: Record<string, unknown> = { approvals: batches.length, transactions: batches.flat().length, batches: [] as unknown[] };
+  const send: Record<string, unknown> = { method, approvals: batches.length, transactions: batches.flat().length, batches: [] as unknown[] };
   results.send = send;
   const allSignatures: string[] = [];
   for (let b = 0; b < batches.length; b++) {
     const label = batches.length > 1 ? ` (approval ${b + 1} of ${batches.length})` : "";
-    say(sendStatus, `Building with a fresh blockhash${label}…`);
-    const { txs } = await finalTransactions(wallet, batches[b]);
-    say(sendStatus, `Waiting for Phantom: ${txs.length} transactions${label}…`);
-    const t0 = performance.now();
-    const entry: Record<string, unknown> = { transactions: txs.length };
+    say(sendStatus, `Final simulation with a fresh blockhash${label}…`);
+    const fb = await finalTransactions(wallet, batches[b]);
+    const entry: Record<string, unknown> = {
+      transactions: fb.ready.length,
+      dropped: dropInfo(fb),
+      blockhashFetchedAt: fb.blockhash.fetchedAt,
+      lastValidBlockHeight: fb.blockhash.lastValidBlockHeight,
+    };
     (send.batches as unknown[]).push(entry);
+    if (!fb.ready.length) continue;
+    const txs = fb.ready.map((f) => f.tx);
+    say(sendStatus, `Waiting for Phantom: ${txs.length} transactions${label}…`);
+    entry.requestedAt = new Date().toISOString();
+    const t0 = performance.now();
     try {
-      const { signatures } = await provider.signAndSendAllTransactions(txs, { maxRetries: 3 });
+      if (method === "phantom") {
+        const { signatures } = await provider.signAndSendAllTransactions(txs, { maxRetries: 3 });
+        entry.signatures = signatures;
+        entry.notSentByPhantom = signatures.filter((x) => !x).length;
+        for (const x of signatures) if (x) allSignatures.push(x);
+      } else {
+        const signed = await provider.signAllTransactions(txs);
+        say(sendStatus, `Sending ${signed.length} transactions${label}…`);
+        const sent = [];
+        for (const tx of signed) {
+          const r = await sendSigned(tx);
+          sent.push(r);
+          if (r.signature) allSignatures.push(r.signature);
+        }
+        entry.sent = sent;
+      }
+      entry.returnedAt = new Date().toISOString();
       entry.approvalSeconds = Math.round((performance.now() - t0) / 100) / 10;
-      entry.signatures = signatures;
-      allSignatures.push(...signatures);
     } catch (e) {
-      const err = e as { code?: number; message?: string };
-      entry.outcome = err.code === 4001 ? "rejected by user" : "error";
-      entry.message = String(err.message ?? e).slice(0, 300);
+      Object.assign(entry, errInfo(e));
       say(sendStatus, `${entry.outcome}: ${entry.message}`, "error");
       break; // stop here; nothing further is sent
     }
   }
-  if (!allSignatures.length) return renderResults();
+  busy(false);
+  if (!allSignatures.length) {
+    say(
+      sendStatus,
+      "Nothing was sent, so nothing was spent. If Phantom took more than about a minute to approve, the transactions' blockhash had expired. See the results below.",
+      "error",
+    );
+    return renderResults();
+  }
   say(sendStatus, `${allSignatures.length} sent. Confirming…`);
   const statuses = await confirmAll(allSignatures);
   send.statuses = statuses;
+  send.confirmedAt = new Date().toISOString();
   const landed = statuses.filter((s) => s.status === "confirmed" || s.status === "finalized").length;
   const failed = statuses.filter((s) => s.status === "failed");
   sendStatus.replaceChildren(
@@ -298,6 +491,7 @@ approveBtn.onclick = async () => {
   renderResults();
 };
 
+/** "pending" after the last round means the network never saw it (it expires with its blockhash). */
 async function confirmAll(signatures: string[]) {
   const status: Array<{ status: string; err: unknown }> = signatures.map(() => ({ status: "pending", err: null }));
   for (let round = 0; round < 30 && status.some((s) => s.status === "pending"); round++) {
@@ -320,7 +514,7 @@ async function confirmAll(signatures: string[]) {
       });
     }
   }
-  return status;
+  return status.map((s) => (s.status === "pending" ? { status: "not found after 60s", err: null } : s));
 }
 
 // --- results ---

@@ -13,6 +13,9 @@ const BURN = 8;
 const CLOSE_ACCOUNT = 9;
 const SET_COMPUTE_UNIT_LIMIT = 2;
 const SET_COMPUTE_UNIT_PRICE = 3;
+const SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT = 4;
+/** The runtime's default and maximum for loaded account data per transaction (64 MiB). */
+export const MAX_LOADED_ACCOUNTS_DATA_BYTES = 64 * 1024 * 1024;
 
 function u64le(value: bigint): Uint8Array {
   const out = new Uint8Array(8);
@@ -71,5 +74,14 @@ export function computeUnitPriceIx(microLamports: bigint): TransactionInstructio
     programId: COMPUTE_BUDGET_PROGRAM,
     keys: [],
     data: Buffer.from([SET_COMPUTE_UNIT_PRICE, ...u64le(microLamports)]),
+  });
+}
+
+/** Phantom asks for this to be set explicitly so it can predict the transaction. */
+export function loadedAccountsDataSizeLimitIx(bytes: number): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: COMPUTE_BUDGET_PROGRAM,
+    keys: [],
+    data: Buffer.from([SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT, ...u32le(bytes)]),
   });
 }

@@ -2,10 +2,10 @@
 // transactions as fit, probe for sale leftovers, simulate, and produce final
 // unsigned transactions. Nothing here signs or sends.
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
-import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./instructions";
+import { MAX_LOADED_ACCOUNTS_DATA_BYTES, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./instructions";
 import { fetchSellBuild, type BuildResult } from "./jupiter";
 import { compile, pack, type Item, type Packed, type SellItem } from "./pack";
-import { latestBlockhash, simulate, type SimulationResult } from "./simulate";
+import { latestBlockhash, latestBlockhashInfo, simulate, type BlockhashInfo, type SimulationResult } from "./simulate";
 
 export interface Holding {
   mint: string;
@@ -177,8 +177,8 @@ export async function planCleanup(
 }
 
 /**
- * Phantom simulates a batch of up to 20 transactions cleanly; at 50 it shows
- * "Failed to simulate" and only offers an unsafe confirm (tested 7 Dec 2026).
+ * Phantom simulates a batch of up to 20 transactions cleanly; at 25 and above
+ * it shows "Failed to simulate" and only offers an unsafe confirm (tested 7 Dec 2026).
  */
 export const MAX_TXS_PER_APPROVAL = 20;
 
@@ -190,26 +190,59 @@ export function approvalBatches(plan: Plan, size = MAX_TXS_PER_APPROVAL): Planne
   return out;
 }
 
+export interface FinalTx {
+  tx: VersionedTransaction;
+  packed: Packed;
+  planned: PlannedTx;
+  computeUnits: number;
+  loadedBytesLimit: number;
+  sim: SimulationResult;
+}
+
+export interface FinalBatch {
+  ready: FinalTx[];
+  /** Transactions that failed the last simulation and are left out. */
+  dropped: Array<{ planned: PlannedTx; sim: SimulationResult | null; why: string }>;
+  blockhash: BlockhashInfo;
+}
+
+/** Loaded-data limit from simulation, with room for anything a wallet adds. */
+const loadedLimit = (measured: number | null) =>
+  measured === null
+    ? MAX_LOADED_ACCOUNTS_DATA_BYTES
+    : Math.min(MAX_LOADED_ACCOUNTS_DATA_BYTES, Math.ceil(measured * 1.25) + 1024 * 1024);
+
 /**
- * Recompile simulated transactions with a fresh blockhash and a compute limit
- * sized from simulation, ready for the wallet. Call right before each approval
- * so a slow earlier approval can't leave later transactions expired.
+ * Recompile simulated transactions with a fresh blockhash, a compute limit and
+ * a loaded-data limit sized from simulation, then simulate each final
+ * transaction again and leave out any that would fail. Phantom's guidance for
+ * its "could be malicious" warning is to send only transactions that simulate
+ * cleanly with explicit limits. Call right before each approval: the blockhash
+ * expires about a minute after it is fetched.
  */
 export async function finalTransactions(
   owner: PublicKey,
   transactions: PlannedTx[],
   microLamports = 25_000n,
-): Promise<{ txs: VersionedTransaction[]; packed: Packed[] }> {
-  const blockhash = await latestBlockhash();
-  const txs: VersionedTransaction[] = [];
-  const packed: Packed[] = [];
-  for (const t of transactions) {
-    if (!t.sim.ok) continue;
-    const units = Math.min(1_400_000, Math.ceil((t.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
-    const p = compile(t.items, owner, blockhash, { computeUnits: units, microLamports });
-    if (!p) continue;
-    packed.push(p);
-    txs.push(new VersionedTransaction(p.message));
+): Promise<FinalBatch> {
+  const blockhash = await latestBlockhashInfo();
+  const ready: FinalTx[] = [];
+  const dropped: FinalBatch["dropped"] = [];
+  for (const planned of transactions) {
+    if (!planned.sim.ok) continue;
+    const computeUnits = Math.min(1_400_000, Math.ceil((planned.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
+    const loadedBytesLimit = loadedLimit(planned.sim.loadedBytes);
+    const packed = compile(planned.items, owner, blockhash.blockhash, { computeUnits, microLamports, loadedBytes: loadedBytesLimit });
+    if (!packed) {
+      dropped.push({ planned, sim: null, why: "no longer fits in one transaction" });
+      continue;
+    }
+    const sim = await simulate(packed.message);
+    if (!sim.ok) {
+      dropped.push({ planned, sim, why: "failed the final simulation" });
+      continue;
+    }
+    ready.push({ tx: new VersionedTransaction(packed.message), packed, planned, computeUnits, loadedBytesLimit, sim });
   }
-  return { txs, packed };
+  return { ready, dropped, blockhash };
 }

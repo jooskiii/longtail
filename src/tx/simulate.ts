@@ -6,6 +6,8 @@ export interface SimulationResult {
   ok: boolean;
   err: unknown;
   unitsConsumed: number | null;
+  /** Bytes of account data the transaction loaded (programs included). */
+  loadedBytes: number | null;
   logsTail: string[];
   /** Token balance (base units) of each watched account after the transaction; null if closed or unknown. */
   after: Record<string, string | null>;
@@ -38,6 +40,7 @@ export async function simulate(message: MessageV0, watch: string[] = []): Promis
       value: {
         err: unknown;
         unitsConsumed?: number;
+        loadedAccountsDataSize?: number;
         logs?: string[] | null;
         accounts?: Array<{ data?: { parsed?: { info?: { tokenAmount?: { amount: string } } } } } | null> | null;
       };
@@ -45,22 +48,40 @@ export async function simulate(message: MessageV0, watch: string[] = []): Promis
     error?: { message: string };
   };
   if (!body.result) {
-    return { ok: false, err: body.error?.message ?? `HTTP ${res.status}`, unitsConsumed: null, logsTail: [], after: {} };
+    return { ok: false, err: body.error?.message ?? `HTTP ${res.status}`, unitsConsumed: null, loadedBytes: null, logsTail: [], after: {} };
   }
   const v = body.result.value;
   const after: Record<string, string | null> = {};
   watch.forEach((addr, i) => {
     after[addr] = v.accounts?.[i]?.data?.parsed?.info?.tokenAmount?.amount ?? null;
   });
-  return { ok: v.err === null, err: v.err, unitsConsumed: v.unitsConsumed ?? null, logsTail: (v.logs ?? []).slice(-6), after };
+  return {
+    ok: v.err === null,
+    err: v.err,
+    unitsConsumed: v.unitsConsumed ?? null,
+    loadedBytes: v.loadedAccountsDataSize ?? null,
+    logsTail: (v.logs ?? []).slice(-6),
+    after,
+  };
 }
 
-export async function latestBlockhash(): Promise<string> {
+export interface BlockhashInfo {
+  blockhash: string;
+  /** Past this block height the network rejects transactions using the blockhash (about a minute). */
+  lastValidBlockHeight: number;
+  fetchedAt: string;
+}
+
+export async function latestBlockhashInfo(): Promise<BlockhashInfo> {
   const res = await fetch("/api/rpc", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestBlockhash", params: [{ commitment: "confirmed" }] }),
   });
-  const body = (await res.json()) as { result: { value: { blockhash: string } } };
-  return body.result.value.blockhash;
+  const body = (await res.json()) as { result: { value: { blockhash: string; lastValidBlockHeight: number } } };
+  return { ...body.result.value, fetchedAt: new Date().toISOString() };
+}
+
+export async function latestBlockhash(): Promise<string> {
+  return (await latestBlockhashInfo()).blockhash;
 }
