@@ -1,0 +1,129 @@
+// Pack many sell-and-close / burn-and-close actions into as few v0 transactions
+// as fit within Solana's limits, so one wallet approval can cover a whole wallet.
+import {
+  AddressLookupTableAccount,
+  MessageV0,
+  PublicKey,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from "@solana/web3.js";
+import { Buffer } from "buffer";
+import { burnIx, closeAccountIx, computeUnitLimitIx, computeUnitPriceIx } from "./instructions";
+import type { SellBuild } from "./jupiter";
+
+export const MAX_TX_BYTES = 1232;
+export const MAX_TX_ACCOUNTS = 64;
+export const MAX_COMPUTE_UNITS = 1_400_000;
+
+export interface SellItem {
+  kind: "sell";
+  label: string;
+  mint: PublicKey;
+  account: PublicKey; // the user's token account being emptied and closed
+  program: PublicKey;
+  build: SellBuild;
+}
+
+export interface BurnItem {
+  kind: "burn";
+  label: string;
+  mint: PublicKey;
+  account: PublicKey;
+  program: PublicKey;
+  amount: bigint;
+}
+
+export type Item = SellItem | BurnItem;
+
+export interface Packed {
+  items: Item[];
+  message: MessageV0;
+  bytes: number;
+  accounts: number;
+}
+
+const ixKey = (ix: TransactionInstruction) =>
+  `${ix.programId.toBase58()}|${ix.keys.map((k) => k.pubkey.toBase58()).join(",")}|${Buffer.from(ix.data).toString("base64")}`;
+
+/**
+ * Order inside one transaction:
+ *   compute budget → every sale's setup (deduplicated, e.g. one wrapped-SOL account)
+ *   → swaps → burns → close each emptied token account → sale cleanup (unwrap SOL once).
+ */
+export function instructionsFor(items: Item[], owner: PublicKey, computeUnits: number, microLamports: bigint) {
+  const seen = new Set<string>();
+  const dedupe = (list: TransactionInstruction[]) =>
+    list.filter((ix) => {
+      const key = ixKey(ix);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  const sells = items.filter((i): i is SellItem => i.kind === "sell");
+  const burns = items.filter((i): i is BurnItem => i.kind === "burn");
+  return [
+    computeUnitLimitIx(computeUnits),
+    computeUnitPriceIx(microLamports),
+    ...dedupe(sells.flatMap((s) => s.build.setup)),
+    ...sells.map((s) => s.build.swap),
+    ...burns.map((b) => burnIx(b.account, b.mint, owner, b.amount, b.program)),
+    ...items.map((i) => closeAccountIx(i.account, owner, i.program)),
+    ...dedupe(sells.flatMap((s) => s.build.cleanup)),
+  ];
+}
+
+function tablesFor(items: Item[]): AddressLookupTableAccount[] {
+  const byKey = new Map<string, AddressLookupTableAccount>();
+  for (const i of items) if (i.kind === "sell") for (const t of i.build.lookupTables) byKey.set(t.key.toBase58(), t);
+  return [...byKey.values()];
+}
+
+export function compile(
+  items: Item[],
+  owner: PublicKey,
+  blockhash: string,
+  computeUnits = MAX_COMPUTE_UNITS,
+  microLamports = 1_000n,
+): Packed | null {
+  try {
+    const message = new TransactionMessage({
+      payerKey: owner,
+      recentBlockhash: blockhash,
+      instructions: instructionsFor(items, owner, computeUnits, microLamports),
+    }).compileToV0Message(tablesFor(items));
+    const bytes = new VersionedTransaction(message).serialize().length;
+    const accounts =
+      message.staticAccountKeys.length +
+      message.addressTableLookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0);
+    return { items, message, bytes, accounts };
+  } catch {
+    return null; // e.g. serialization overflow
+  }
+}
+
+const fits = (p: Packed | null): p is Packed => !!p && p.bytes <= MAX_TX_BYTES && p.accounts <= MAX_TX_ACCOUNTS;
+
+/**
+ * First-fit packing: each item goes into the first transaction it fits in,
+ * otherwise starts a new one. Items that don't fit even alone are returned
+ * separately (they'd need a smaller route).
+ */
+export function pack(items: Item[], owner: PublicKey, blockhash: string): { packed: Packed[]; tooBig: Item[] } {
+  const bins: Item[][] = [];
+  const tooBig: Item[] = [];
+  for (const item of items) {
+    let placed = false;
+    for (const bin of bins) {
+      if (fits(compile([...bin, item], owner, blockhash))) {
+        bin.push(item);
+        placed = true;
+        break;
+      }
+    }
+    if (placed) continue;
+    if (fits(compile([item], owner, blockhash))) bins.push([item]);
+    else tooBig.push(item);
+  }
+  return { packed: bins.map((b) => compile(b, owner, blockhash)!), tooBig };
+}

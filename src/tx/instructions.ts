@@ -1,0 +1,75 @@
+// Hand-built SPL Token / Token-2022 instructions. Only the two longtail needs:
+// burn (destroy the user's own leftover tokens) and close (return the deposit to
+// the user's own wallet). No approve, delegate, transfer or set-authority.
+import { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { Buffer } from "buffer";
+
+export const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+export const TOKEN_2022_PROGRAM = new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+export const COMPUTE_BUDGET_PROGRAM = new PublicKey("ComputeBudget111111111111111111111111111111");
+export const JUPITER_PROGRAM = new PublicKey("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+
+const BURN = 8;
+const CLOSE_ACCOUNT = 9;
+const SET_COMPUTE_UNIT_LIMIT = 2;
+const SET_COMPUTE_UNIT_PRICE = 3;
+
+function u64le(value: bigint): Uint8Array {
+  const out = new Uint8Array(8);
+  new DataView(out.buffer).setBigUint64(0, value, true);
+  return out;
+}
+
+function u32le(value: number): Uint8Array {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, value, true);
+  return out;
+}
+
+/** CloseAccount: the deposit always goes back to the owner's own wallet. */
+export function closeAccountIx(account: PublicKey, owner: PublicKey, programId: PublicKey): TransactionInstruction {
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: account, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: true }, // destination = owner
+      { pubkey: owner, isSigner: true, isWritable: false },
+    ],
+    data: Buffer.from([CLOSE_ACCOUNT]),
+  });
+}
+
+/** Burn the owner's own balance so the account can be closed. */
+export function burnIx(
+  account: PublicKey,
+  mint: PublicKey,
+  owner: PublicKey,
+  amount: bigint,
+  programId: PublicKey,
+): TransactionInstruction {
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: account, isSigner: false, isWritable: true },
+      { pubkey: mint, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: true, isWritable: false },
+    ],
+    data: Buffer.from([BURN, ...u64le(amount)]),
+  });
+}
+
+export function computeUnitLimitIx(units: number): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: COMPUTE_BUDGET_PROGRAM,
+    keys: [],
+    data: Buffer.from([SET_COMPUTE_UNIT_LIMIT, ...u32le(units)]),
+  });
+}
+
+export function computeUnitPriceIx(microLamports: bigint): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: COMPUTE_BUDGET_PROGRAM,
+    keys: [],
+    data: Buffer.from([SET_COMPUTE_UNIT_PRICE, ...u64le(microLamports)]),
+  });
+}
