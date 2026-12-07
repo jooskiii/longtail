@@ -15,8 +15,10 @@
     { "name": "SWAP_LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
   ],
   "observability": { "enabled": true },
-  // Uncomment once Cloudflare emails that jooski.fun is active (see docs/DEPLOY.md):
-  // "routes": [{ "pattern": "longtail.jooski.fun", "custom_domain": true }],
+  // Custom domain. The Cache API only works here, not on workers.dev.
+  "routes": [{ "pattern": "longtail.jooski.fun", "custom_domain": true }],
+  // Keep the workers.dev address as a fallback while the custom domain settles.
+  "workers_dev": true,
   // Secrets (set with `npx wrangler secret put NAME`, never in this file):
   //   COINGECKO_API_KEY, JUPITER_API_KEY, SOLANA_RPC_URL
 }
