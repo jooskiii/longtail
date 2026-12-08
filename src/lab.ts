@@ -1,14 +1,16 @@
 // Simulation lab: plans a cleanup for any wallet and simulates it. It never
 // connects a wallet, never signs and never sends. Driven from the browser
-// console via window.longtailLab; route fetching is resumable because each
-// console call has a time limit.
+// console via window.longtailLab; route fetching is resumable (routes already
+// fetched are kept between calls).
 import { PublicKey } from "@solana/web3.js";
-import { fetchSellBuild, type BuildResult } from "./tx/jupiter";
+import type { BuildResult } from "./tx/jupiter";
 import { latestBlockhash } from "./tx/simulate";
 import {
   approvalBatches,
   buildProbe,
+  fetchRoutes,
   finalTransactions,
+  SKIP_ROUTE_BELOW_USD,
   loadHoldings,
   planCleanup,
   probeRecipes,
@@ -16,7 +18,6 @@ import {
   type Plan,
 } from "./tx/plan";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let owner: PublicKey | null = null;
 let holdings = new Map<string, Holding>();
 const routes = new Map<string, BuildResult>();
@@ -28,23 +29,21 @@ async function loadAccounts(wallet: string): Promise<number> {
   return holdings.size;
 }
 
-async function fetchBuilds(mints: string[], maxMs = 30_000): Promise<{ done: number; total: number }> {
+/** Fetch sale routes the way the wallet page does (concurrent, adaptive). Resumable; returns timing. */
+async function fetchBuilds(mints: string[], skipBelowUsd: Record<string, number | null> = {}): Promise<Record<string, unknown>> {
   if (!owner) throw new Error("loadAccounts first");
-  const start = Date.now();
-  for (const mint of mints) {
-    if (routes.has(mint)) continue;
-    if (Date.now() - start > maxMs) break;
-    const h = holdings.get(mint);
-    if (!h) {
-      routes.set(mint, { ok: false, status: 0, error: "not held" });
-      continue;
-    }
-    const r = await fetchSellBuild(mint, owner.toBase58(), h.amountRaw, 40);
-    await sleep(3200);
-    if (!r.ok && r.status === 429) continue; // retry on the next call
-    routes.set(mint, r);
-  }
-  return { done: mints.filter((m) => routes.has(m)).length, total: mints.length };
+  const todo = mints.filter((m) => !routes.has(m));
+  const skip = new Set(todo.filter((m) => (skipBelowUsd[m] ?? null) !== null && (skipBelowUsd[m] as number) < SKIP_ROUTE_BELOW_USD));
+  const t0 = performance.now();
+  const got = await fetchRoutes(owner.toBase58(), holdings, todo, () => {}, { skip });
+  for (const [m, r] of got) routes.set(m, r);
+  return {
+    seconds: Math.round((performance.now() - t0) / 100) / 10,
+    requested: todo.length - skip.size,
+    skipped: skip.size,
+    ok: [...got.values()].filter((r) => r.ok).length,
+    rateLimited: [...got.values()].filter((r) => !r.ok && r.status === 429).length,
+  };
 }
 
 async function run(mints: string[], labels: Record<string, string> = {}) {

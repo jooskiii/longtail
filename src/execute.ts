@@ -18,6 +18,7 @@ import {
   loadHoldings,
   planCleanup,
   probeRecipes,
+  SKIP_ROUTE_BELOW_USD,
   type FinalBatch,
   type Plan,
   type PlannedTx,
@@ -223,6 +224,8 @@ realBox.append(
 const labels = new Map<string, string>();
 let ticked = new Set<string>();
 let plan: Plan | null = null;
+/** CoinGecko value per mint, from the last load; used to skip route requests for worthless tokens. */
+let cgValue = new Map<string, number | null>();
 /** Planned transactions not yet sent; a retry sends only these. */
 let remaining: PlannedTx[] = [];
 
@@ -237,6 +240,7 @@ loadBtn.onclick = async () => {
   const known = new Set(cg.filter((h) => h.name || h.symbol || h.coingeckoId || h.valueUsd !== null || h.reserveUsd !== null).map((h) => h.address));
   const { fungible } = splitByScope(accounts, supplies, cg.length ? known : null);
   const byMint = new Map(cg.map((h) => [h.address, h]));
+  cgValue = new Map(cg.map((h) => [h.address, h.valueUsd]));
   const rows = fungible
     .filter((a) => a.amountRaw !== "0" && !a.frozen)
     .map((a) => ({ a, h: byMint.get(a.mint) }))
@@ -289,10 +293,21 @@ prepBtn.onclick = async () => {
   progress.value = 0;
   const t0 = performance.now();
   say(stage, `Finding sale routes (0 of ${mints.length})…`);
-  const routes = await fetchRoutes(owner, holdings, mints, (done, total) => {
-    progress.value = done;
-    say(stage, `Finding sale routes (${done} of ${total})…`);
-  });
+  const skip = new Set(mints.filter((m) => {
+    const v = cgValue.get(m);
+    return v !== undefined && v !== null && v < SKIP_ROUTE_BELOW_USD;
+  }));
+  const routes = await fetchRoutes(
+    owner,
+    holdings,
+    mints,
+    (done, total) => {
+      progress.value = done;
+      say(stage, `Finding sale routes (${done} of ${total})…`);
+    },
+    { skip },
+  );
+  const routeSeconds = Math.round((performance.now() - t0) / 1000);
   plan = await planCleanup(wallet, holdings, routes, mints, 20_000n, (s) => say(stage, `${s}…`));
   const prepSeconds = Math.round((performance.now() - t0) / 1000);
   const ok = plan.transactions.filter((t) => t.sim.ok);
@@ -311,6 +326,9 @@ prepBtn.onclick = async () => {
     depositSol: sol(plan.depositLamports),
     feeSol: sol(feeLamports),
     prepSeconds,
+    routeSeconds,
+    routeRequests: mints.length - skip.size,
+    skippedRouteRequests: skip.size,
     preparedAt: new Date().toISOString(),
     txs: plan.transactions.map((t, i) => describeTx(t, i)),
   };

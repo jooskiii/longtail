@@ -18,7 +18,6 @@ export interface Holding {
   withheld: bigint;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function loadHoldings(owner: string): Promise<Map<string, Holding>> {
   const call = (id: number, programId: string) => ({
@@ -74,33 +73,74 @@ export async function loadHoldings(owner: string): Promise<Map<string, Holding>>
 }
 
 /**
- * Fetch sale routes one at a time, paced for our proxy's limit (20 a minute)
- * and Jupiter's free key. Reports progress; retries after a 429.
+ * Below this CoinGecko value a sale can't reach the minimum worth making
+ * (20,000 lamports), so the token is burned without asking Jupiter. 7 Dec:
+ * the cheapest token that sold was worth $0.0014; ten burned ones were under
+ * $0.0005. Unknown value (no CoinGecko data) still gets a route request.
+ */
+export const SKIP_ROUTE_BELOW_USD = 0.0005;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Run `fn` over `items` with at most `limit` in flight, keeping order. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/**
+ * Fetch a Jupiter sale route for each mint. Jupiter's free tier allows 60
+ * requests a minute per organisation over a sliding window, so requests go
+ * out several at a time; after the first 429 everything waits, then continues
+ * one request per ~1.05 s. `skip` lists mints not worth a request.
  */
 export async function fetchRoutes(
   owner: string,
   holdings: Map<string, Holding>,
   mints: string[],
   onProgress: (done: number, total: number) => void = () => {},
-  paceMs = 3200,
+  opts: { concurrency?: number; skip?: Set<string> } = {},
 ): Promise<Map<string, BuildResult>> {
+  const { concurrency = 4, skip = new Set<string>() } = opts;
   const routes = new Map<string, BuildResult>();
-  for (let i = 0; i < mints.length; i++) {
-    const mint = mints[i];
+  let done = 0;
+  let pausedUntil = 0;
+  let limited = false;
+  let lastStart = 0;
+  const gate = async () => {
+    const now = Date.now();
+    const at = Math.max(now, pausedUntil, limited ? lastStart + 1_050 : 0);
+    lastStart = at;
+    if (at > now) await sleep(at - now);
+  };
+  await mapLimit(mints, concurrency, async (mint) => {
     const h = holdings.get(mint);
     if (!h || h.amountRaw === "0") {
       routes.set(mint, { ok: false, status: 0, error: "nothing to sell" });
+    } else if (skip.has(mint)) {
+      routes.set(mint, { ok: false, status: 0, error: "worth too little to sell (CoinGecko value)" });
     } else {
-      let result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
-      for (let tries = 0; !result.ok && result.status === 429 && tries < 3; tries++) {
-        await sleep(paceMs * 3);
-        result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
+      for (let tries = 0; ; tries++) {
+        await gate();
+        const result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
+        if (result.ok || result.status !== 429 || tries >= 5) {
+          routes.set(mint, result);
+          break;
+        }
+        limited = true;
+        pausedUntil = Math.max(pausedUntil, Date.now() + 2_000 * (tries + 1));
       }
-      routes.set(mint, result);
-      if (i < mints.length - 1) await sleep(paceMs);
     }
-    onProgress(i + 1, mints.length);
-  }
+    onProgress(++done, mints.length);
+  });
   return routes;
 }
 
@@ -168,13 +208,13 @@ export async function planCleanup(
     converted.push({ mint: it.mint.toBase58(), why: TOO_BIG });
   }
   const leftovers: Plan["leftovers"] = [];
-  for (const p of pack(items, owner, blockhash, maxBytes).packed) {
+  await mapLimit(pack(items, owner, blockhash, maxBytes).packed, SIM_CONCURRENCY, async (p) => {
     const sells = p.items.filter((i): i is SellItem => i.kind === "sell");
-    if (!sells.length) continue;
+    if (!sells.length) return;
     const open = compile(p.items, owner, blockhash, { closeSold: false });
-    if (!open) continue;
+    if (!open) return;
     const sim = await simulate(open.message, sells.map((s) => s.account.toBase58()));
-    if (!sim.ok) continue; // the final simulation will report it
+    if (!sim.ok) return; // the final simulation will report it
     for (const s of sells) {
       const left = BigInt(sim.after[s.account.toBase58()] ?? "0");
       if (left > 0n) {
@@ -182,14 +222,11 @@ export async function planCleanup(
         leftovers.push({ mint: s.mint.toBase58(), remainder: left.toString() });
       }
     }
-  }
+  });
 
   onStage("Packing and simulating");
   const { packed, tooBig } = packOrBurn(items, owner, blockhash, maxBytes, holdings, converted);
-  let transactions: PlannedTx[] = [];
-  for (const p of packed) {
-    transactions.push({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) });
-  }
+  let transactions: PlannedTx[] = await simulateAll(packed);
 
   // One bad token fails its whole transaction. Test each token from a failed
   // transaction on its own, turn failed sales into burns, and repack the rest.
@@ -207,10 +244,7 @@ export async function planCleanup(
     }
     const repacked = packOrBurn(salvage, owner, blockhash, maxBytes, holdings, converted);
     tooBig.push(...repacked.tooBig);
-    transactions = transactions.filter((t) => t.sim.ok);
-    for (const p of repacked.packed) {
-      transactions.push({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) });
-    }
+    transactions = [...transactions.filter((t) => t.sim.ok), ...(await simulateAll(repacked.packed))];
   }
 
   const planned = transactions.flatMap((t) => t.items);
@@ -228,6 +262,12 @@ export async function planCleanup(
     depositLamports: ready.reduce((s, i) => s + BigInt(holdings.get(i.mint.toBase58())?.lamports ?? 0), 0n),
   };
 }
+
+/** Simulations in flight at once: quicker, while staying under our RPC proxy's per-minute limit. */
+const SIM_CONCURRENCY = 3;
+
+const simulateAll = (packed: Packed[]): Promise<PlannedTx[]> =>
+  mapLimit(packed, SIM_CONCURRENCY, async (p) => ({ items: p.items, bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message) }));
 
 const TOO_BIG = "its sale doesn't fit in a transaction with room for the wallet's safety checks, so it is burned instead";
 
@@ -349,21 +389,22 @@ export async function finalTransactions(
   const simHash = await latestBlockhash();
   const checked: Array<{ planned: PlannedTx; computeUnits: number; loadedBytesLimit: number; sim: SimulationResult }> = [];
   const dropped: FinalBatch["dropped"] = [];
-  for (const planned of transactions) {
-    if (!planned.sim.ok) continue;
-    const computeUnits = Math.min(1_400_000, Math.ceil((planned.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
-    const loadedBytesLimit = loadedLimit(planned.sim.loadedBytes);
-    const draft = compile(planned.items, owner, simHash, { computeUnits, microLamports, loadedBytes: loadedBytesLimit });
-    if (!draft) {
-      dropped.push({ planned, sim: null, why: "no longer fits in one transaction" });
-      continue;
-    }
-    const sim = await simulate(draft.message);
-    if (!sim.ok) {
-      dropped.push({ planned, sim, why: "failed the final simulation" });
-      continue;
-    }
-    checked.push({ planned, computeUnits, loadedBytesLimit, sim });
+  const results = await mapLimit(
+    transactions.filter((t) => t.sim.ok),
+    SIM_CONCURRENCY,
+    async (planned) => {
+      const computeUnits = Math.min(1_400_000, Math.ceil((planned.sim.unitsConsumed ?? 200_000) * 1.2) + 10_000);
+      const loadedBytesLimit = loadedLimit(planned.sim.loadedBytes);
+      const draft = compile(planned.items, owner, simHash, { computeUnits, microLamports, loadedBytes: loadedBytesLimit });
+      if (!draft) return { kind: "drop" as const, planned, sim: null, why: "no longer fits in one transaction" };
+      const sim = await simulate(draft.message);
+      if (!sim.ok) return { kind: "drop" as const, planned, sim, why: "failed the final simulation" };
+      return { kind: "ok" as const, planned, computeUnits, loadedBytesLimit, sim };
+    },
+  );
+  for (const r of results) {
+    if (r.kind === "drop") dropped.push({ planned: r.planned, sim: r.sim, why: r.why });
+    else checked.push({ planned: r.planned, computeUnits: r.computeUnits, loadedBytesLimit: r.loadedBytesLimit, sim: r.sim });
   }
   const blockhash = await latestBlockhashInfo();
   const ready: FinalTx[] = [];
