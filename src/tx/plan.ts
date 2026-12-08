@@ -60,6 +60,9 @@ export async function loadHoldings(owner: string): Promise<Map<string, Holding>>
     if (r.error) throw new Error(r.error.message);
     for (const a of r.result?.value ?? []) {
       const info = a.account.data.parsed.info;
+      // Two accounts for one mint: keep the one holding more (an old empty one must not hide a funded one).
+      const prev = out.get(info.mint);
+      if (prev && BigInt(prev.amountRaw) >= BigInt(info.tokenAmount.amount)) continue;
       out.set(info.mint, {
         mint: info.mint,
         account: new PublicKey(a.pubkey),
@@ -85,12 +88,40 @@ export const SKIP_ROUTE_BELOW_USD = 0.0005;
 const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
 
 
+// One gate for every route request in the page, so separate callers (the
+// background prefetch and Prepare) share Jupiter's limit instead of racing.
+const gate = { lastStart: 0, limitedUntil: 0, pausedUntil: 0 };
+async function routeGate() {
+  const now = Date.now();
+  const limited = now < gate.limitedUntil;
+  const at = Math.max(now, gate.pausedUntil, limited ? gate.lastStart + 1_050 : 0);
+  gate.lastStart = at;
+  if (at > now) await sleep(at - now);
+}
+
 /**
- * Fetch a Jupiter sale route for each mint. Jupiter's free tier allows 60
- * requests a minute per organisation over a sliding window, so requests go
- * out several at a time; after the first 429 everything waits, then continues
- * one request per ~1.05 s. `skip` lists mints not worth a request.
+ * One Jupiter sale route. Jupiter's free tier allows 60 requests a minute per
+ * organisation: requests go out freely until a 429, then everything pauses
+ * and continues at one per ~1.05 s for a minute.
  */
+export async function fetchRoute(
+  owner: string,
+  h: Holding | undefined,
+  mint: string,
+  skip: ReadonlySet<string> = new Set(),
+): Promise<BuildResult> {
+  if (!h || h.amountRaw === "0") return { ok: false, status: 0, error: "nothing to sell" };
+  if (skip.has(mint)) return { ok: false, status: 0, error: "worth too little to sell (CoinGecko value)" };
+  for (let tries = 0; ; tries++) {
+    await routeGate();
+    const result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
+    if (result.ok || result.status !== 429 || tries >= 5) return result;
+    gate.limitedUntil = Date.now() + 60_000;
+    gate.pausedUntil = Math.max(gate.pausedUntil, Date.now() + 2_000 * (tries + 1));
+  }
+}
+
+/** Sale routes for many mints, a few at a time through the shared gate. `skip` lists mints not worth a request. */
 export async function fetchRoutes(
   owner: string,
   holdings: Map<string, Holding>,
@@ -101,33 +132,8 @@ export async function fetchRoutes(
   const { concurrency = 4, skip = new Set<string>() } = opts;
   const routes = new Map<string, BuildResult>();
   let done = 0;
-  let pausedUntil = 0;
-  let limited = false;
-  let lastStart = 0;
-  const gate = async () => {
-    const now = Date.now();
-    const at = Math.max(now, pausedUntil, limited ? lastStart + 1_050 : 0);
-    lastStart = at;
-    if (at > now) await sleep(at - now);
-  };
   await mapLimit(mints, concurrency, async (mint) => {
-    const h = holdings.get(mint);
-    if (!h || h.amountRaw === "0") {
-      routes.set(mint, { ok: false, status: 0, error: "nothing to sell" });
-    } else if (skip.has(mint)) {
-      routes.set(mint, { ok: false, status: 0, error: "worth too little to sell (CoinGecko value)" });
-    } else {
-      for (let tries = 0; ; tries++) {
-        await gate();
-        const result = await fetchSellBuild(mint, owner, h.amountRaw, 40);
-        if (result.ok || result.status !== 429 || tries >= 5) {
-          routes.set(mint, result);
-          break;
-        }
-        limited = true;
-        pausedUntil = Math.max(pausedUntil, Date.now() + 2_000 * (tries + 1));
-      }
-    }
+    routes.set(mint, await fetchRoute(owner, holdings.get(mint), mint, skip));
     onProgress(++done, mints.length);
   });
   return routes;

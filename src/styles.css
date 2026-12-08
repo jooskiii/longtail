@@ -45,7 +45,7 @@ form {
   margin: 1.5rem 0;
 }
 
-input {
+input:not([type="checkbox"]):not([type="radio"]) {
   flex: 1;
   min-width: 0;
   padding: 10px 12px;
@@ -68,7 +68,7 @@ button {
 
 button:disabled {
   opacity: 0.6;
-  cursor: progress;
+  cursor: not-allowed;
 }
 
 .error {
@@ -105,4 +105,146 @@ footer {
 
 a {
   color: inherit;
+}
+
+section {
+  margin-top: 1.5rem;
+}
+
+.small {
+  font-size: 0.85rem;
+}
+
+.progress progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+
+.progress p {
+  margin: 4px 0 0;
+}
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.option.chosen {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.option.disabled {
+  opacity: 0.55;
+}
+
+.dial {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.dial legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.dial label {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.dial label.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.dial input {
+  margin: 0 6px 0 0;
+}
+
+details {
+  margin: 1rem 0;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+table.review {
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
+}
+
+tr.kept {
+  opacity: 0.45;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  border: 1px solid currentColor;
+}
+
+.badge.dead {
+  color: var(--accent);
+}
+
+.evidence {
+  margin: 4px 0 0;
+  padding-left: 1rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.flag {
+  color: var(--accent);
+}
+
+.warn {
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.empties {
+  display: block;
+  margin-top: 0.75rem;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 1rem;
+}
+
+.actions button:first-child {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--line);
+}
+
+@media (max-width: 640px) {
+  .options {
+    grid-template-columns: 1fr;
+  }
 }

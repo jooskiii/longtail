@@ -119,7 +119,48 @@ export async function fetchMintSupplies(mints: string[]): Promise<Map<string, st
 }
 
 interface RpcMintAccount {
-  data?: { parsed?: { info?: { supply?: string } } };
+  data?: { parsed?: { info?: { supply?: string; mintAuthority?: string | null } } };
+}
+
+export interface MintInfo {
+  supply: string;
+  /** True when someone can still mint more of this token. */
+  mintAuthority: boolean;
+}
+
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+
+/** Supply and mint authority of each mint, read from chain in batches. Mints the RPC doesn't return are left out. */
+export async function fetchMintInfo(mints: string[]): Promise<Map<string, MintInfo>> {
+  const out = new Map<string, MintInfo>();
+  const chunks: string[][] = [];
+  for (let i = 0; i < mints.length; i += KEYS_PER_CALL) chunks.push(mints.slice(i, i + KEYS_PER_CALL));
+  for (let i = 0; i < chunks.length; i += CALLS_PER_BATCH) {
+    const group = chunks.slice(i, i + CALLS_PER_BATCH);
+    const results = (await getJson("/api/rpc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(
+        group.map((keys, j) => ({
+          jsonrpc: "2.0",
+          id: j,
+          method: "getMultipleAccounts",
+          params: [keys, { encoding: "jsonParsed", commitment: "confirmed" }],
+        })),
+      ),
+    })) as Array<{ id: number; result?: { value: Array<RpcMintAccount | null> }; error?: { message: string } }>;
+    for (const r of results) {
+      if (r.error) throw new Error(r.error.message);
+      const keys = group[r.id] ?? [];
+      (r.result?.value ?? []).forEach((acct, k) => {
+        const info = acct?.data?.parsed?.info;
+        if (typeof info?.supply !== "string" || !keys[k]) return;
+        const auth = info.mintAuthority ?? null;
+        out.set(keys[k], { supply: info.supply, mintAuthority: auth !== null && auth !== SYSTEM_PROGRAM });
+      });
+    }
+  }
+  return out;
 }
 
 const BALANCES_PER_PAGE = 100;
@@ -131,6 +172,11 @@ const MAX_BALANCE_PAGES = 50; // matches the proxy's page limit
  * keep reading pages until a short page or the total is reached.
  */
 export async function fetchHoldings(owner: string): Promise<Holding[]> {
+  return (await fetchWallet(owner)).holdings;
+}
+
+/** CoinGecko's wallet view plus the SOL price from its native balance row (null if missing). */
+export async function fetchWallet(owner: string): Promise<{ holdings: Holding[]; solUsd: number | null }> {
   const balances: Array<Record<string, unknown>> = [];
   for (let page = 1; page <= MAX_BALANCE_PAGES; page++) {
     const body = (await getJson(`/api/wallet/${owner}/balances?page=${page}`)) as {
@@ -142,7 +188,8 @@ export async function fetchHoldings(owner: string): Promise<Holding[]> {
     const total = typeof attrs?.total_holdings === "number" ? attrs.total_holdings : Infinity;
     if (batch.length < BALANCES_PER_PAGE || balances.length >= total) break;
   }
-  return balances
+  const native = balances.find((b) => b.token_type === "native");
+  const holdings = balances
     .filter((b) => b.token_type !== "native")
     .map((b) => ({
       address: String(b.address ?? ""),
@@ -152,4 +199,5 @@ export async function fetchHoldings(owner: string): Promise<Holding[]> {
       reserveUsd: num(b.total_reserve_in_usd),
       coingeckoId: typeof b.coingecko_coin_id === "string" ? b.coingecko_coin_id : null,
     }));
+  return { holdings, solUsd: num(native?.price_usd) };
 }
