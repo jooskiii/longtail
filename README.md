@@ -30,10 +30,10 @@ Every verdict needs positive evidence from several CoinGecko signals. Missing da
 | Dial position | Verdict | Rule |
 |---|---|---|
 | Definitely dead (default) | Dead | under $5 traded in 30 days, under $1 in 24 hours, GeckoTerminal transaction score 0 |
-| Probably dead | Probably dead | under $100 in 30 days and under $5 in 24 hours |
-| Maybe dead | Unlikely to recover | under $500 in 30 days, or under $2,000 and falling to under half its monthly average over 90 days |
+| Probably dead | Probably dead | under $1,000 in 30 days and under $50 in 24 hours |
+| Maybe dead | Unlikely to recover | under $5,000 in 30 days, or under $20,000 and down to 10% or less of its busiest week in the last six months |
 
-Measured against one hand-labelled wallet of 107 tokens, no token labelled Keep was selected at any position; the dial caught 26, 32 and 39 of the 63 labelled Dead. The two looser positions are provisional. Details and findings: [docs/classifier.md](docs/classifier.md).
+The thresholds follow published definitions of a dead coin: dead-coin trackers' "under $1,000 of volume in three months", and Gandal et al.'s "abandoned" coin, whose average daily volume has fallen to 1% of its peak. The two looser positions are provisional. Rules, sources and the evaluation against a hand-labelled wallet: [docs/classifier.md](docs/classifier.md).
 
 The review also puts CoinGecko's listed value next to Jupiter's live sale price. Dead pools keep their last traded price, so a token CoinGecko values at a few cents can have no buyer at all; longtail flags the gap.
 

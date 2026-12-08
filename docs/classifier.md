@@ -1,6 +1,33 @@
 # Dead-token classifier
 
-## v1: three tiers for the dial (8 Dec 2026, provisional)
+## v2: looser Probably and Maybe, and a fade-from-peak signal (8 Dec 2026, provisional)
+
+| Dial position | Verdict | Rule |
+|---|---|---|
+| Definitely dead (default) | Dead | unchanged: under $5 traded in 30 days, under $1 in 24 hours, GeckoTerminal transaction score 0 |
+| Probably dead | Probably dead | under $1,000 in 30 days and under $50 in 24 hours |
+| Maybe dead | Unlikely to recover | under $5,000 in 30 days, or under $20,000 and down to 10% or less of its busiest week in the last six months |
+
+"Busiest week" is the highest 7-day average of daily volume in the daily candles CoinGecko returns for the token (about six months); the signal is the last 30 days' average daily volume divided by it. A token with under a week of candles has no peak to compare, so only the $5,000 rule can catch it.
+
+### Why these numbers
+
+What other people call dead, from strictest to loosest:
+
+- **CoinGecko** counts a token as dead once it has stopped trading on GeckoTerminal after at least one trade ([research, Jan 2026](https://www.coingecko.com/research/publications/how-many-cryptocurrencies-failed)): 53.2% of the tokens it tracked between July 2021 and the end of 2025. This is our Dead tier.
+- **Dead-coin trackers** (Coinopsy, DeadCoins) call a coin abandoned after under $1,000 of volume in three months ([CoinMarketCap Academy](https://coinmarketcap.com/academy/article/what-are-dead-coins)). Our Probably tier asks for that much in one month, so it is looser.
+- **Academic work** (Gandal, Hamrick, Moore and Vasek, [*The rise and fall of cryptocurrency coins and tokens*](https://par.nsf.gov/biblio/10302252), 2021, after Feder et al. 2018) calls a coin abandoned when a month's average daily volume falls to 1% of its peak, and resurrected if it climbs back over 10%. 71% of abandoned coins came back, so a fall from the peak alone is not enough: the Maybe tier uses 10% (Gandal's "resurrected" line) and also caps volume at $20,000 a month.
+- **Rugs on Solana**: Solidus Labs found only 97,000 of 7 million pump.fun tokens kept $1,000 of liquidity ([2025 Rug Pull Report](https://www.soliduslabs.com/reports/solana-rug-pulls-pump-dumps-crypto-compliance)); Chainalysis flags a 90% price fall in the first week as a pump-and-dump sign. Those describe how a token died, not whether it is dead now, so they are not used.
+
+Volume is the only signal used because it is the one every definition shares and CoinGecko returns it for every pool. Liquidity (pool reserves) is the next candidate: Solidus Labs' $1,000 line would add evidence for tokens whose pools are drained but still see bot trades.
+
+### Mint-authority veto
+
+Unchanged: a token whose issuer can still mint is not selected at any position. Stablecoins, staking receipts and vault tokens keep their mint authority and can go months without DEX volume while still being redeemable for their backing. Rug checkers (RugCheck, Solana Tracker) flag the same thing as a risk, because it lets a deployer print and dump. So the flag says "be careful", not "dead" or "alive", and it can only block a verdict.
+
+In the labelled wallet it blocks 13 tokens labelled Dead, 11 of them airdropped junk that CoinGecko doesn't list and GeckoTerminal hasn't verified. Narrowing the veto to listed or verified tokens at the Maybe position would catch most of those, but one Keep (an unlisted vault token) would then be selected. Left as is until more wallets are labelled.
+
+## v1: three tiers for the dial (8 Dec 2026, superseded)
 
 The user picks how far to go. Each position includes the ones above it. Every tier needs CoinGecko pool data and is vetoed by an active mint authority.
 

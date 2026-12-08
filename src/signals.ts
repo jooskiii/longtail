@@ -37,21 +37,34 @@ async function poolSignals(mint: string): Promise<Pick<Signals, "pools" | "vol24
   return { pools: data.length, vol24: data.reduce((sum, p) => sum + (num(p.attributes?.volume_usd?.h24) ?? 0), 0) };
 }
 
-async function volumeSignals(mint: string, now: number): Promise<Pick<Signals, "vol30" | "vol90">> {
+/** 30-day volume, and how it compares with the busiest week in the candles returned (about six months). */
+async function volumeSignals(mint: string, now: number): Promise<Pick<Signals, "vol30" | "peakRatio">> {
   const { status, body } = await get(`/api/token/${mint}/ohlcv?timeframe=day`);
-  if (status === 404) return { vol30: 0, vol90: 0 }; // no candles at all: nothing has traded
+  if (status === 404) return { vol30: 0, peakRatio: null }; // no candles at all: nothing has traded
   const list = (body as { data?: { attributes?: { ohlcv_list?: unknown[][] } } } | null)?.data?.attributes?.ohlcv_list;
-  if (!Array.isArray(list)) return { vol30: null, vol90: null };
-  let vol30 = 0;
-  let vol90 = 0;
+  if (!Array.isArray(list)) return { vol30: null, peakRatio: null };
+  // Daily volumes, oldest first, with days without a candle counted as zero.
+  const days = new Map<number, number>();
   for (const c of list) {
     const ts = num(c[0]);
-    const v = num(c[5]) ?? 0;
     if (ts === null) continue;
-    if (ts >= now - 30 * DAY) vol30 += v;
-    if (ts >= now - 90 * DAY) vol90 += v;
+    const d = Math.floor(ts / DAY);
+    days.set(d, (days.get(d) ?? 0) + (num(c[5]) ?? 0));
   }
-  return { vol30, vol90 };
+  if (!days.size) return { vol30: 0, peakRatio: null };
+  const today = Math.floor(now / DAY);
+  const first = Math.min(...days.keys());
+  const series: number[] = [];
+  for (let d = first; d <= today; d++) series.push(days.get(d) ?? 0);
+  const vol30 = series.slice(-30).reduce((a, b) => a + b, 0);
+  let peak7 = 0;
+  for (let i = 6; i < series.length; i++) {
+    let sum = 0;
+    for (let j = i - 6; j <= i; j++) sum += series[j];
+    peak7 = Math.max(peak7, sum / 7);
+  }
+  const avg30 = vol30 / Math.min(30, series.length);
+  return { vol30, peakRatio: peak7 > 0 ? avg30 / peak7 : null };
 }
 
 async function gtTransaction(mint: string): Promise<number | null> {

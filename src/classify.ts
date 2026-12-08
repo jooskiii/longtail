@@ -3,8 +3,9 @@
 //
 // Three tiers, picked with the user's dial; each position includes the ones
 // above it. Every verdict needs CoinGecko evidence (pools and volume); chain
-// data can only veto. Thresholds were set against one hand-labelled wallet
-// (docs/classifier.md) and are provisional for the two looser tiers.
+// data can only veto. Thresholds were set against one hand-labelled wallet and
+// published definitions of dead coins (docs/classifier.md); the two looser
+// tiers are provisional.
 
 export type Verdict = "dead" | "probably-dead" | "unlikely-to-recover" | "not-classified";
 export type Dial = "definitely" | "probably" | "maybe";
@@ -14,9 +15,14 @@ export interface Signals {
   pools: number | null;
   /** USD volume in the last 24 hours, summed across pools. */
   vol24: number | null;
-  /** USD volume over the last 30 and 90 days, from daily candles. */
+  /** USD volume over the last 30 days, from daily candles. */
   vol30: number | null;
-  vol90: number | null;
+  /**
+   * Last 30 days' average daily volume as a share of the token's busiest week
+   * (7-day average) in the candles CoinGecko returns, about six months. After
+   * Gandal et al. (2021), who call a coin abandoned at 1% of its peak.
+   */
+  peakRatio: number | null;
   /** GeckoTerminal score's transaction component; only fetched when it can decide "Dead". */
   gtTransaction: number | null;
   /** Chain data: true if the mint can still mint, false if not, null if unknown. */
@@ -51,8 +57,9 @@ export const DIAL_INCLUDES: Record<Dial, readonly Verdict[]> = {
 
 export const THRESHOLDS = {
   dead: { vol30: 5, vol24: 1 },
-  probablyDead: { vol30: 100, vol24: 5 },
-  unlikely: { vol30: 500, fallingVol30: 2_000, fallingShare: 0.5 },
+  probablyDead: { vol30: 1_000, vol24: 50 },
+  /** Under `vol30` outright, or under `fadedVol30` once volume is down to `peakShare` of its busiest week. */
+  unlikely: { vol30: 5_000, fadedVol30: 20_000, peakShare: 0.1 },
 } as const;
 
 /** True when the signals could still produce a Dead verdict, so the GT score is worth fetching. */
@@ -61,6 +68,7 @@ export function needsGtScore(s: Pick<Signals, "pools" | "vol24" | "vol30">): boo
 }
 
 const usd = (n: number) => (n < 1 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString("en-GB")}`);
+const pct = (r: number) => (r < 0.01 ? "under 1%" : `${Math.round(r * 100)}%`);
 
 export function classify(s: Signals): Classification {
   if (s.pools === null || s.pools === 0) {
@@ -89,10 +97,12 @@ export function classify(s: Signals): Classification {
   if (s.vol30 < THRESHOLDS.probablyDead.vol30 && s.vol24 < THRESHOLDS.probablyDead.vol24) {
     return { verdict: "probably-dead", reasons: [...evidence, pools] };
   }
-  const monthlyAvg90 = s.vol90 !== null && s.vol90 > 0 ? s.vol90 / 3 : null;
-  const falling = monthlyAvg90 !== null && s.vol30 < THRESHOLDS.unlikely.fallingShare * monthlyAvg90;
-  if (s.vol30 < THRESHOLDS.unlikely.vol30 || (s.vol30 < THRESHOLDS.unlikely.fallingVol30 && falling)) {
-    const trend = falling && monthlyAvg90 !== null ? [`down from about ${usd(monthlyAvg90)} a month over the last 90 days`] : [];
+  const faded = s.peakRatio !== null && s.peakRatio <= THRESHOLDS.unlikely.peakShare;
+  if (s.vol30 < THRESHOLDS.unlikely.vol30 || (s.vol30 < THRESHOLDS.unlikely.fadedVol30 && faded)) {
+    const trend =
+      s.peakRatio !== null && s.peakRatio < 0.5
+        ? [`trading at ${pct(s.peakRatio)} of its busiest week in the last six months`]
+        : [];
     return { verdict: "unlikely-to-recover", reasons: [...evidence, ...trend, pools] };
   }
   return { verdict: "not-classified", reasons: [`Still trading: ${usd(s.vol30)} in the last 30 days`] };

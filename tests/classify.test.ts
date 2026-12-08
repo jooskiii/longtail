@@ -1,6 +1,6 @@
 import { classify, needsGtScore, selectedByDial, type Signals, type Verdict } from "../src/classify.ts";
 
-const base: Signals = { pools: 2, vol24: 0, vol30: 0, vol90: 0, gtTransaction: 0, mintAuthority: false };
+const base: Signals = { pools: 2, vol24: 0, vol30: 0, peakRatio: 0, gtTransaction: 0, mintAuthority: false };
 const s = (o: Partial<Signals>): Signals => ({ ...base, ...o });
 
 const cases: Array<[string, Signals, Verdict]> = [
@@ -9,11 +9,13 @@ const cases: Array<[string, Signals, Verdict]> = [
   ["GT score unknown can't be Dead", s({ gtTransaction: null }), "probably-dead"],
   ["GT transaction score above 0", s({ gtTransaction: 12 }), "probably-dead"],
   ["$60 a month", s({ vol30: 60, vol24: 2 }), "probably-dead"],
-  ["$60 a month but $6 today", s({ vol30: 60, vol24: 6 }), "unlikely-to-recover"],
-  ["$400 a month", s({ vol30: 400, vol24: 30, vol90: 900 }), "unlikely-to-recover"],
-  ["$1,500 a month, falling hard", s({ vol30: 1_500, vol24: 40, vol90: 12_000 }), "unlikely-to-recover"],
-  ["$1,500 a month, steady", s({ vol30: 1_500, vol24: 40, vol90: 4_000 }), "not-classified"],
-  ["$5,000 a month", s({ vol30: 5_000, vol24: 100, vol90: 60_000 }), "not-classified"],
+  ["$900 a month, $40 today", s({ vol30: 900, vol24: 40 }), "probably-dead"],
+  ["$900 a month but $60 today", s({ vol30: 900, vol24: 60, peakRatio: 0.5 }), "unlikely-to-recover"],
+  ["$4,000 a month", s({ vol30: 4_000, vol24: 100, peakRatio: 0.6 }), "unlikely-to-recover"],
+  ["$15,000 a month, faded to 5% of its peak", s({ vol30: 15_000, vol24: 400, peakRatio: 0.05 }), "unlikely-to-recover"],
+  ["$15,000 a month, steady", s({ vol30: 15_000, vol24: 400, peakRatio: 0.4 }), "not-classified"],
+  ["$15,000 a month, no history to compare", s({ vol30: 15_000, vol24: 400, peakRatio: null }), "not-classified"],
+  ["$40,000 a month, faded", s({ vol30: 40_000, vol24: 900, peakRatio: 0.01 }), "not-classified"],
   ["no pools", s({ pools: 0 }), "not-classified"],
   ["CoinGecko unreachable", s({ pools: null }), "not-classified"],
   ["no candles", s({ vol30: null }), "not-classified"],
