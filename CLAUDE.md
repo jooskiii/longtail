@@ -21,5 +21,5 @@ Scope: fungible tokens only. NFTs (0 decimals, supply 1) and collectibles (0 dec
 2. Every new upstream call gets its own allowlisted route in `worker/index.ts`, with inputs checked by `worker/validate.ts`. No pass-through of arbitrary paths, methods or query strings.
 3. Junk-token metadata (names, symbols, images, URIs) is untrusted. Render it as text and never as a link.
 4. Read-only by default. Transactions are built in the browser and only use the SPL Token, Token-2022, Compute Budget and Jupiter programs. Every close sends rent to the user's own wallet. No approve, delegate or set-authority instructions, and no transfers to other addresses.
-5. A token is "Dead" only with positive evidence from several CoinGecko signals. Missing data means "Not classified", never "Dead". Other sources can veto a Dead verdict but never create one.
+5. Every verdict needs positive evidence from several CoinGecko signals. Three tiers, chosen with the user's dial: "Dead" (the default, "Definitely dead"), then "Probably dead" and "Unlikely to recover" (provisional, more prone to false positives). Missing data means "Not classified", never any of these. Other sources (chain data such as mint authority) can veto a verdict but never create one. Rules and thresholds live in `src/classify.ts`.
 6. Show "Data provided by CoinGecko" wherever CoinGecko data appears.

@@ -4,6 +4,8 @@
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { MAX_LOADED_ACCOUNTS_DATA_BYTES, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./instructions";
 import { fetchSellBuild, type BuildResult } from "./jupiter";
+import { mapLimit, sleep } from "../util";
+export { mapLimit };
 import { compile, pack, WALLET_SAFE_TX_BYTES, type Item, type Packed, type SellItem } from "./pack";
 import { latestBlockhash, latestBlockhashInfo, simulate, type BlockhashInfo, type SimulationResult } from "./simulate";
 
@@ -80,21 +82,8 @@ export async function loadHoldings(owner: string): Promise<Map<string, Holding>>
  */
 export const SKIP_ROUTE_BELOW_USD = 0.0005;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
 
-/** Run `fn` over `items` with at most `limit` in flight, keeping order. */
-export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i], i);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-}
 
 /**
  * Fetch a Jupiter sale route for each mint. Jupiter's free tier allows 60
@@ -155,6 +144,8 @@ export interface Plan {
   transactions: PlannedTx[];
   sells: string[];
   burns: string[];
+  /** Empty accounts, closed for their deposit. */
+  closes: string[];
   /** Sales whose route failed simulation and that are burned instead. */
   converted: Array<{ mint: string; why: string }>;
   leftovers: Array<{ mint: string; remainder: string }>;
@@ -190,8 +181,16 @@ export async function planCleanup(
       skipped.push({ mint, why: "frozen by its issuer" });
       continue;
     }
-    const r = routes.get(mint);
+    if (mint === WRAPPED_SOL) {
+      skipped.push({ mint, why: "wrapped SOL: unwrap it in your wallet instead" });
+      continue;
+    }
     const base = { label: mint, mint: new PublicKey(mint), account: h.account, program: h.program, harvest: h.withheld > 0n };
+    if (h.amountRaw === "0") {
+      items.push({ kind: "close", ...base });
+      continue;
+    }
+    const r = routes.get(mint);
     if (r?.ok && r.build.outLamports >= minSaleLamports) items.push({ kind: "sell", ...base, build: r.build });
     else items.push({ kind: "burn", ...base, amount: BigInt(h.amountRaw) });
   }
@@ -204,9 +203,15 @@ export async function planCleanup(
     if (it.kind !== "sell") continue;
     const alone = compile([it], owner, blockhash);
     if (alone && alone.bytes <= maxBytes) continue;
+    if (tooValuableToBurn(it)) {
+      skipped.push({ mint: it.mint.toBase58(), why: keptReason(it, "its sale doesn't fit in one transaction") });
+      items[i] = null as unknown as Item; // removed below
+      continue;
+    }
     items[i] = asBurn(it, holdings);
     converted.push({ mint: it.mint.toBase58(), why: TOO_BIG });
   }
+  for (let i = items.length - 1; i >= 0; i--) if (!items[i]) items.splice(i, 1);
   const leftovers: Plan["leftovers"] = [];
   await mapLimit(pack(items, owner, blockhash, maxBytes).packed, SIM_CONCURRENCY, async (p) => {
     const sells = p.items.filter((i): i is SellItem => i.kind === "sell");
@@ -247,6 +252,11 @@ export async function planCleanup(
     transactions = [...transactions.filter((t) => t.sim.ok), ...(await simulateAll(repacked.packed))];
   }
 
+  // Transactions without a sale go first: they need no temporary wrapped-SOL account
+  // and return deposits straight away, which helps wallets that hold almost no SOL.
+  const hasSale = (t: PlannedTx) => t.items.some((i) => i.kind === "sell");
+  transactions.sort((a, b) => Number(hasSale(a)) - Number(hasSale(b)));
+
   const planned = transactions.flatMap((t) => t.items);
   const ready = transactions.filter((t) => t.sim.ok).flatMap((t) => t.items);
   const sells = planned.filter((i): i is SellItem => i.kind === "sell");
@@ -254,6 +264,7 @@ export async function planCleanup(
     transactions,
     sells: sells.map((s) => s.mint.toBase58()),
     burns: planned.filter((i) => i.kind === "burn").map((i) => i.mint.toBase58()),
+    closes: planned.filter((i) => i.kind === "close").map((i) => i.mint.toBase58()),
     converted,
     leftovers,
     skipped,
@@ -271,8 +282,20 @@ const simulateAll = (packed: Packed[]): Promise<PlannedTx[]> =>
 
 const TOO_BIG = "its sale doesn't fit in a transaction with room for the wallet's safety checks, so it is burned instead";
 
+/**
+ * A sale that can't go through is only turned into a burn when the sale was
+ * worth less than this; anything worth more is kept and reported, never destroyed.
+ */
+export const BURN_GUARD_LAMPORTS = 1_000_000n; // 0.001 SOL
+
+const tooValuableToBurn = (item: Item) => item.kind === "sell" && item.build.outLamports >= BURN_GUARD_LAMPORTS;
+const keptReason = (item: Item, cause: string) =>
+  `${cause}; kept rather than burned because it would sell for about ${
+    item.kind === "sell" ? (Number(item.build.outLamports) / 1e9).toFixed(4) : "?"
+  } SOL`;
+
 function asBurn(item: Item, holdings: Map<string, Holding>): Item {
-  if (item.kind === "burn") return item;
+  if (item.kind !== "sell") return item;
   return {
     kind: "burn",
     label: item.label,
@@ -294,13 +317,13 @@ function packOrBurn(
   converted: Plan["converted"],
 ): { packed: Packed[]; tooBig: Item[] } {
   const first = pack(items, owner, blockhash, maxBytes);
-  const retry = first.tooBig.filter((i) => i.kind === "sell");
+  const retry = first.tooBig.filter((i) => i.kind === "sell" && !tooValuableToBurn(i));
   if (!retry.length) return first;
   for (const i of retry) converted.push({ mint: i.mint.toBase58(), why: TOO_BIG });
   const second = pack(retry.map((i) => asBurn(i, holdings)), owner, blockhash, maxBytes);
   return {
     packed: [...first.packed, ...second.packed],
-    tooBig: [...first.tooBig.filter((i) => i.kind !== "sell"), ...second.tooBig],
+    tooBig: [...first.tooBig.filter((i) => !retry.includes(i)), ...second.tooBig],
   };
 }
 
@@ -318,7 +341,7 @@ async function checkAlone(
     const p = compile([it], owner, blockhash);
     return !!p && (await simulate(p.message)).ok;
   };
-  if (item.kind === "burn") return (await passes(item)) ? { item, why: "" } : { why: "fails in simulation, even on its own" };
+  if (item.kind !== "sell") return (await passes(item)) ? { item, why: "" } : { why: "fails in simulation, even on its own" };
 
   const open = compile([item], owner, blockhash, { closeSold: false });
   if (open) {
@@ -331,6 +354,7 @@ async function checkAlone(
     }
   }
   if (!holdings.has(item.mint.toBase58())) return { why: "not in wallet" };
+  if (tooValuableToBurn(item)) return { why: keptReason(item, "its sale fails in simulation") };
   const burn = asBurn(item, holdings);
   return (await passes(burn))
     ? { item: burn, why: "its sale route fails in simulation, so it is burned instead" }

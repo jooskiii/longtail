@@ -54,7 +54,17 @@ export interface BurnItem {
   harvest?: boolean;
 }
 
-export type Item = SellItem | BurnItem;
+/** An empty token account: nothing to sell or burn, just close it and take back the deposit. */
+export interface CloseItem {
+  kind: "close";
+  label: string;
+  mint: PublicKey;
+  account: PublicKey;
+  program: PublicKey;
+  harvest?: boolean;
+}
+
+export type Item = SellItem | BurnItem | CloseItem;
 
 export interface Packed {
   items: Item[];
@@ -70,7 +80,7 @@ const ixKey = (ix: TransactionInstruction) =>
  * Order inside one transaction:
  *   compute budget (units, price, loaded-data limit) → every sale's setup (deduplicated, e.g. one wrapped-SOL account)
  *   → swaps → burns (incl. any sale leftovers) → harvest withheld Token-2022 fees
- *   → close each emptied token account
+ *   → close each emptied token account (sold, burned, or already empty)
  *   → sale cleanup (unwrap SOL once).
  */
 export interface CompileOptions {
@@ -110,9 +120,9 @@ export function instructionsFor(items: Item[], owner: PublicKey, opts: CompileOp
       .filter((s) => closeSold && (s.remainder ?? 0n) > 0n)
       .map((s) => burnIx(s.account, s.mint, owner, s.remainder!, s.program)),
     ...items
-      .filter((i) => i.harvest && (closeSold || i.kind === "burn"))
+      .filter((i) => i.harvest && (closeSold || i.kind !== "sell"))
       .map((i) => harvestWithheldToMintIx(i.mint, i.account)),
-    ...items.filter((i) => closeSold || i.kind === "burn").map((i) => closeAccountIx(i.account, owner, i.program)),
+    ...items.filter((i) => closeSold || i.kind !== "sell").map((i) => closeAccountIx(i.account, owner, i.program)),
     ...dedupe(sells.flatMap((s) => s.build.cleanup)),
   ];
 }
