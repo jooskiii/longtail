@@ -71,6 +71,13 @@ code {
   font-family: var(--sans);
 }
 
+/* One weight everywhere: emphasis is size or a rule, never bold. */
+strong,
+b,
+th {
+  font-weight: 400;
+}
+
 a {
   color: inherit;
   text-underline-offset: 3px;
