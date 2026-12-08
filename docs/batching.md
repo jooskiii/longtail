@@ -1,5 +1,7 @@
 # Selling a whole wallet with one approval: simulation results
 
+> The lab and test pages used below (`/lab.html`, `/execute.html`) were removed on 8 Dec 2026, once the main app took over the flow. They are in the git history before that date.
+
 Tested 7 Dec 2026 on the lab page (`/lab.html`), which packs and simulates transactions but never connects a wallet, signs or sends. Input: the 63 tokens hand-labelled Dead in one real junk wallet (57 with a Jupiter route, 6 without).
 
 ## How a packed transaction is built

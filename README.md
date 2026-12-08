@@ -1,14 +1,14 @@
 # longtail
 
-Find the dead tokens in a Solana wallet, see the evidence for each verdict, and get the locked SOL back.
+Clear the dead tokens out of a Solana wallet, see the evidence for each verdict, and take back the SOL locked in them, in one wallet approval for most wallets.
 
 Built for the **CoinGecko API × Superteam Long Tail hackathon** (December 2026).
 
-- **Live app:** https://longtail.jooski.fun _(going live this week)_
+- **Live app:** https://longtail.jooski.fun
 - **Demo video (≤ 3 min):** _TBD_
-- **Track:** _Consumer (or Analytics: decided at submission)_
+- **Track:** _decided at submission_
 
-> Status: early build. The proxy, the read-only wallet scan and the account/rent summary work. The dead/alive classifier, per-token autopsy view, reclassify and cleanup flow are in progress.
+> Status: rug removal (option 3 below) works end to end and has cleaned real wallets. "Liquidate wallet" and "Dump memecoins" are planned. Phantom is the only wallet supported so far.
 
 ## Screenshots
 
@@ -16,11 +16,34 @@ _Add 2–4 screenshots or GIFs here before submitting._
 
 ## What it does
 
-1. **Scan any address (read-only).** No wallet connection needed. Lists every fungible token account, empty ones included, with the SOL deposit each one holds. NFTs (0 decimals, supply of 1) and 0-decimal collectibles CoinGecko has no data on are counted and set aside: longtail covers fungible tokens only.
-2. **Verdict per token** _(in progress)_. Each token is classed as Keep, Dead (sellable), Dead (unsellable), Empty, Not classified or Hazard. A token is only called Dead with positive evidence from several independent CoinGecko signals. Missing data never counts as evidence.
-3. **Autopsy on demand** _(in progress)_. Expand a row to see the evidence: when it launched, its peak and drawdown, liquidity history, holder count over time, the last real trade, security flags and your own PnL. Every number cites its source and timestamp.
-4. **Reclassify** _(in progress)_. Move any token to Keep; kept tokens are never offered for cleanup.
-5. **Clean up** _(in progress)_. Connect a wallet to sell dead tokens that still have liquidity into SOL, burn the unsellable ones and close their accounts to recover the deposits. Every transaction is simulated and explained in plain English before your wallet asks you to sign.
+1. **Connect Phantom**, or look at any wallet address read-only (everything works except approving).
+2. **Prepare.** longtail reads every token account, asks CoinGecko about each token and runs an autopsy on it, with a progress bar. NFTs and 0-decimal collectibles are counted and left alone: longtail covers fungible tokens only.
+3. **Choose.** Rug removal takes only the tokens the autopsy finds dead. A three-position dial sets how sure it has to be: **Definitely dead**, **Probably dead** or **Maybe dead**. Each position shows how many tokens it selects and the deposits they hold.
+4. **Review.** A dropdown lists only the selected tokens, each with its verdict, the evidence behind it, CoinGecko's value and what Jupiter will actually pay for it. Untick anything you want to keep. Prices load in the background while you read. A second list shows every token that wasn't selected and why. Empty token accounts are closed for their deposits too.
+5. **Confirm.** longtail plans and simulates every transaction, then shows what will be sold, burned and closed, how many approvals Phantom will ask for, roughly how long it takes and how much SOL comes back.
+6. **Clean up.** Approve in Phantom; a progress bar follows each transaction to confirmation, and a receipt lists every token with its Solscan link and your balance change. Anything that didn't go through can be retried.
+
+## The autopsy
+
+Every verdict needs positive evidence from several CoinGecko signals. Missing data means "Not classified", never dead. Chain data can veto a verdict but never create one: a token whose issuer can still mint is never selected, because stablecoins, staking receipts and vault tokens look like that.
+
+| Dial position | Verdict | Rule |
+|---|---|---|
+| Definitely dead (default) | Dead | under $5 traded in 30 days, under $1 in 24 hours, GeckoTerminal transaction score 0 |
+| Probably dead | Probably dead | under $100 in 30 days and under $5 in 24 hours |
+| Maybe dead | Unlikely to recover | under $500 in 30 days, or under $2,000 and falling to under half its monthly average over 90 days |
+
+Measured against one hand-labelled wallet of 107 tokens, no token labelled Keep was selected at any position; the dial caught 26, 32 and 39 of the 63 labelled Dead. The two looser positions are provisional. Details and findings: [docs/classifier.md](docs/classifier.md).
+
+The review also puts CoinGecko's listed value next to Jupiter's live sale price. Dead pools keep their last traded price, so a token CoinGecko values at a few cents can have no buyer at all; longtail flags the gap.
+
+## Cleaning up in as few approvals as possible
+
+- Tokens with a buyer are sold to SOL through Jupiter. Tokens without one are burned. Either way the token account is closed and its deposit (about 0.002 SOL) returns to the user's own wallet.
+- Many tokens are packed into each transaction, and up to 20 transactions go into one approval. Phantom adds its own safety checks to each transaction and warns when there's no room for them, so transactions are kept under 950 bytes (Phantom flagged everything from about 1,000).
+- Every transaction is simulated while planning and again just before signing; anything that would fail is left out. A token whose sale fails is only burned if it was worth under 0.001 SOL; otherwise it's kept and reported.
+- Transactions without a sale go first, so a wallet with almost no SOL gets deposits back before any sale needs some.
+- Tested on a real junk wallet: 71 dead tokens cleaned in 2 approvals, every account closed, about 0.138 SOL recovered. Phantom currently shows a warning on any request that batches several transactions; a review with Phantom is under way. Details: [docs/batching.md](docs/batching.md).
 
 ## How CoinGecko API is used
 
@@ -28,29 +51,26 @@ All calls go through the Worker in `worker/`, which holds the key server-side. D
 
 | Endpoint | Used for |
 |---|---|
-| `GET /onchain/wallets/{address}/balances?networks=solana` | Triage: price, value, total pool reserves and `coingecko_coin_id` for every holding, up to 100 per call |
-| `GET /onchain/wallets/{address}/pnl?networks=solana` | What you paid against what's left, per token _(Solana support to be confirmed)_ |
-| `GET /onchain/networks/solana/tokens/{mint}/info` | Mint and freeze authority, honeypot flag, GT score and verification, holder distribution, launchpad graduation |
-| `GET /onchain/networks/solana/tokens/{mint}/pools` | Birth date (pool creation), main pool, current reserves and recent activity |
-| `GET /onchain/networks/solana/tokens/{mint}/ohlcv/{day\|hour}` | Peak, drawdown, last day with real volume |
-| `GET /onchain/networks/solana/tokens/{mint}/holders_chart` | Holder count over time |
-| `GET /onchain/networks/solana/tokens/{mint}/top_holders` | Concentration today |
-| `GET /onchain/networks/solana/tokens/{mint}/trades/range` | Last sign of life |
-| `GET /onchain/networks/solana/pools/{pool}/liquidity_events` | When liquidity was removed (PumpSwap and Meteora DAMM v2 pools, from May 2026) |
+| `GET /onchain/wallets/{address}/balances?networks=solana` | Names, symbols, values and listed-coin ids for every holding, and the SOL price |
+| `GET /onchain/networks/solana/tokens/{mint}/pools` | Whether the token has pools, and its 24-hour volume across them |
+| `GET /onchain/networks/solana/tokens/{mint}/ohlcv/day` | Volume over the last 30 and 90 days |
+| `GET /onchain/networks/solana/tokens/{mint}/info` | GeckoTerminal score's transaction component, for the Dead verdict |
+
+The Worker also allowlists the holders chart, top holders, trades, liquidity events and wallet PnL endpoints, used in research and planned for a deeper per-token autopsy view.
 
 ## How Solana is used
 
-- **Onchain reads:** `getTokenAccountsByOwner` for both the SPL Token and Token-2022 programs gives the authoritative account list, the exact lamports each account holds and whether it is frozen.
-- **Wallet connection** _(in progress)_: standard Solana wallets via Wallet Standard.
-- **Transactions** _(in progress)_: built in the browser, never on a server. Swaps use Jupiter's `/swap/v2/build` instructions (output fixed to SOL), followed by `closeAccount` in the same transaction; unsellable tokens are burned and their accounts closed in batches. Only the Token, Token-2022, Compute Budget and Jupiter programs are ever used, and every refunded deposit goes to the user's own wallet.
+- **Reads:** `getTokenAccountsByOwner` (SPL Token and Token-2022) for the account list, balances, deposits and frozen state; `getMultipleAccounts` for each mint's supply and mint authority; `simulateTransaction` to plan and check every transaction.
+- **Transactions:** v0 transactions built in the browser, never on a server. Sales use Jupiter's `/swap/v2/build` instructions with SOL as the output. Burns and closes use the SPL Token and Token-2022 programs; Token-2022 accounts holding withheld transfer fees get a permissionless `HarvestWithheldTokensToMint` before closing. Compute and loaded-data limits are set from simulation. Signed transactions are submitted through our RPC proxy with preflight checks.
+- **Programs:** only Compute Budget, SPL Token, Token-2022, Associated Token Account (Jupiter's wrapped-SOL setup) and Jupiter. No approve, delegate or set-authority instructions, no transfers to other addresses, and every close refunds to the user's own wallet.
 
 ## Security model
 
 - API keys exist only as Cloudflare secrets (production) or in a git-ignored `.env` (local). The browser bundle contains no keys.
 - The proxy is not a general relay: each route is allowlisted, every address is checked to be a 32-byte base58 key, numbers are range-checked, RPC methods are allowlisted and requests from other sites are refused.
-- Per-IP rate limits (120 requests/min; 20/min for swap quotes) keep API quotas from being drained.
+- Per-IP rate limits (240 requests/min; 60/min for Jupiter routes, Jupiter's own free-tier limit) keep API quotas from being drained.
 - Token names, images and links from junk tokens are untrusted. They are shown as plain text and never rendered as links.
-- Read-only by default. Connecting a wallet is only needed for cleanup.
+- Read-only by default. Nothing is signed without the user's approval in their wallet.
 
 ## Run it locally
 
@@ -64,13 +84,13 @@ cp .env.example .env   # then fill in the three values
 npm run dev            # http://localhost:5173
 ```
 
-You need a CoinGecko API key on the Analyst plan or above (the wallet, holders and OHLCV endpoints aren't available on Demo), a Jupiter API key from https://developers.jup.ag/portal, and a Solana mainnet RPC URL.
+You need a CoinGecko API key on the Analyst plan or above (the wallet and OHLCV endpoints aren't available on Demo), a Jupiter API key from https://developers.jup.ag/portal, and a Solana mainnet RPC URL.
 
 `npm run check` runs the tests, type-checks, builds and does a dry-run deploy.
 
 ## Deploy
 
-See [docs/DEPLOY.md](docs/DEPLOY.md). In short: `npx wrangler login`, `npm run deploy`, then `npx wrangler secret put` for each of the three secrets.
+See [docs/DEPLOY.md](docs/DEPLOY.md). In short: `npx wrangler login`, `npm run deploy`, then `npx wrangler secret put` for each of the three secrets. Pushes to `main` also deploy through Cloudflare Workers Builds.
 
 ## Built during the hackathon
 

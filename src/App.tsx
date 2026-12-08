@@ -451,6 +451,9 @@ function ChooseAndReview(props: {
 }) {
   const { prep, dial, selected, removed } = props;
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
+  const notSelected = prep.rows
+    .filter((r) => !selectedByDial(r.verdict, dial))
+    .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
   const deposits =
     selected.filter((r) => !removed.has(r.mint)).reduce((s, r) => s + r.lamports, 0) +
     (props.closeEmpties ? prep.empties.reduce((s, r) => s + r.lamports, 0) : 0);
@@ -566,6 +569,54 @@ function ChooseAndReview(props: {
             </label>
           )}
           <p className="muted small">Data provided by CoinGecko. Sale prices are live Jupiter quotes and refresh before you confirm.</p>
+        </details>
+
+        <details>
+          <summary>
+            Not selected at this setting ({notSelected.length + prep.frozen.length}): why
+          </summary>
+          <table className="review">
+            <thead>
+              <tr>
+                <th>Token</th>
+                <th>Verdict</th>
+                <th>Why it isn't selected</th>
+              </tr>
+            </thead>
+            <tbody>
+              {notSelected.map((r) => (
+                <tr key={r.mint}>
+                  <td>
+                    {r.label}
+                    <div className="muted small">{shortMint(r.mint)}</div>
+                  </td>
+                  <td>
+                    <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
+                  </td>
+                  <td>
+                    <ul className="evidence">
+                      {(r.verdict === "not-classified" ? r.reasons : [`Only selected further along the dial`, ...r.reasons]).map(
+                        (x) => (
+                          <li key={x}>{x}</li>
+                        ),
+                      )}
+                    </ul>
+                  </td>
+                </tr>
+              ))}
+              {prep.frozen.map((r) => (
+                <tr key={`f${r.mint}`}>
+                  <td>
+                    {r.label}
+                    <div className="muted small">{shortMint(r.mint)}</div>
+                  </td>
+                  <td>Frozen</td>
+                  <td className="muted">Frozen by its issuer, so it can't be sold, burned or closed.</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">Data provided by CoinGecko.</p>
         </details>
 
         {props.planning ? (

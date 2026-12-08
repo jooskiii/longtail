@@ -5,7 +5,6 @@ import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { MAX_LOADED_ACCOUNTS_DATA_BYTES, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./instructions";
 import { fetchSellBuild, type BuildResult } from "./jupiter";
 import { mapLimit, sleep } from "../util";
-export { mapLimit };
 import { compile, pack, WALLET_SAFE_TX_BYTES, type Item, type Packed, type SellItem } from "./pack";
 import { latestBlockhash, latestBlockhashInfo, simulate, type BlockhashInfo, type SimulationResult } from "./simulate";
 
@@ -119,24 +118,6 @@ export async function fetchRoute(
     gate.limitedUntil = Date.now() + 60_000;
     gate.pausedUntil = Math.max(gate.pausedUntil, Date.now() + 2_000 * (tries + 1));
   }
-}
-
-/** Sale routes for many mints, a few at a time through the shared gate. `skip` lists mints not worth a request. */
-export async function fetchRoutes(
-  owner: string,
-  holdings: Map<string, Holding>,
-  mints: string[],
-  onProgress: (done: number, total: number) => void = () => {},
-  opts: { concurrency?: number; skip?: Set<string> } = {},
-): Promise<Map<string, BuildResult>> {
-  const { concurrency = 4, skip = new Set<string>() } = opts;
-  const routes = new Map<string, BuildResult>();
-  let done = 0;
-  await mapLimit(mints, concurrency, async (mint) => {
-    routes.set(mint, await fetchRoute(owner, holdings.get(mint), mint, skip));
-    onProgress(++done, mints.length);
-  });
-  return routes;
 }
 
 export interface PlannedTx {
@@ -373,14 +354,6 @@ async function checkAlone(
  */
 export const MAX_TXS_PER_APPROVAL = 20;
 
-/** Split the transactions that passed simulation into wallet-sized approvals. */
-export function approvalBatches(plan: Plan, size = MAX_TXS_PER_APPROVAL): PlannedTx[][] {
-  const ok = plan.transactions.filter((t) => t.sim.ok);
-  const out: PlannedTx[][] = [];
-  for (let i = 0; i < ok.length; i += size) out.push(ok.slice(i, i + size));
-  return out;
-}
-
 export interface FinalTx {
   tx: VersionedTransaction;
   packed: Packed;
@@ -451,129 +424,4 @@ export async function finalTransactions(
     ready.push({ tx: new VersionedTransaction(packed.message), packed, ...c });
   }
   return { ready, dropped, blockhash };
-}
-
-export interface ProbeTx {
-  tx: VersionedTransaction;
-  bytes: number;
-  accounts: number;
-  sim: SimulationResult;
-  /** Top-level programs the transaction calls. */
-  programs: string[];
-}
-
-/**
- * Build one diagnostic transaction from `items` the way the final step does
- * (fresh blockhash, limits sized from simulation), optionally without the
- * loaded-data limit or without closing sold accounts. Used only to see how a
- * wallet reacts to each ingredient; nothing here signs or sends.
- */
-export async function buildProbe(
-  owner: PublicKey,
-  items: Item[],
-  opts: { loadedLimit?: boolean; closeSold?: boolean } = {},
-): Promise<ProbeTx | null> {
-  const { loadedLimit: withLimit = true, closeSold = true } = opts;
-  const { blockhash } = await latestBlockhashInfo();
-  const first = compile(items, owner, blockhash, { closeSold, loadedBytes: withLimit ? undefined : null });
-  if (!first) return null;
-  const s1 = await simulate(first.message);
-  const computeUnits = Math.min(1_400_000, Math.ceil((s1.unitsConsumed ?? 200_000) * 1.2) + 10_000);
-  const p = compile(items, owner, blockhash, {
-    closeSold,
-    computeUnits,
-    microLamports: 25_000n,
-    loadedBytes: withLimit ? loadedLimit(s1.loadedBytes) : null,
-  });
-  if (!p) return null;
-  const keys = p.message.staticAccountKeys;
-  const programs = [...new Set(p.message.compiledInstructions.map((ix) => keys[ix.programIdIndex].toBase58()))];
-  return { tx: new VersionedTransaction(p.message), bytes: p.bytes, accounts: p.accounts, sim: await simulate(p.message), programs };
-}
-
-export interface ProbeRecipe {
-  id: string;
-  what: string;
-  items: Item[];
-  opts?: { loadedLimit?: boolean; closeSold?: boolean };
-}
-
-/**
- * Probe sets. Set 1 changes one ingredient at a time (7 Dec: all yellow except
- * the largest planned transaction, which was red). Set 2 separates what that
- * transaction adds (7 Dec: burns yellow at 744 bytes, red at 1,174; one
- * multi-pool sale and two sales yellow at ~745): size is the trigger. Set 3
- * steps up in size to find how much room Phantom needs.
- */
-export function probeRecipes(
-  plan: Plan,
-  owner: PublicKey,
-  blockhash: string,
-  nameOf: (i: Item) => string,
-  set: 1 | 2 | 3 = 3,
-): ProbeRecipe[] {
-  if (set === 2) return probeSet2(plan, owner, blockhash, nameOf);
-  if (set === 3) return probeSet3(plan, owner, blockhash);
-  const okTxs = plan.transactions.filter((t) => t.sim.ok);
-  const items = okTxs.flatMap((t) => t.items);
-  const sells = items.filter((i): i is SellItem => i.kind === "sell");
-  const burns = items.filter((i) => i.kind === "burn");
-  const burnBin = burns.length > 1 ? pack(burns, owner, blockhash).packed[0]?.items : undefined;
-  const biggest = [...okTxs].sort((a, b) => b.bytes - a.bytes)[0];
-  const list: ProbeRecipe[] = [
-    { id: "empty-no-limit", what: "Empty transaction, no data limit (like the stress test)", items: [], opts: { loadedLimit: false } },
-    { id: "empty", what: "Empty transaction with the data limit", items: [] },
-  ];
-  if (burns[0]) list.push({ id: "burn-1", what: `Burn and close one token (${nameOf(burns[0])})`, items: [burns[0]] });
-  if (sells[0]) {
-    list.push({ id: "sell-1", what: `Sell and close one token (${nameOf(sells[0])})`, items: [sells[0]] });
-    list.push({ id: "sell-1-no-limit", what: "Same sale, no data limit", items: [sells[0]], opts: { loadedLimit: false } });
-    list.push({
-      id: "sell-1-jupiter-only",
-      what: "Same sale, Jupiter's instructions only (account left open)",
-      items: [sells[0]],
-      opts: { closeSold: false },
-    });
-  }
-  if (burnBin && burnBin.length > 1) list.push({ id: "burns-full", what: `${burnBin.length} burns in one transaction, no sales`, items: burnBin });
-  if (biggest) list.push({ id: "biggest", what: "Largest planned transaction", items: biggest.items });
-  return list;
-}
-
-function probeSet2(plan: Plan, owner: PublicKey, blockhash: string, nameOf: (i: Item) => string): ProbeRecipe[] {
-  const okTxs = plan.transactions.filter((t) => t.sim.ok);
-  const items = okTxs.flatMap((t) => t.items);
-  const sells = items.filter((i): i is SellItem => i.kind === "sell");
-  const burns = items.filter((i) => i.kind === "burn");
-  const multiHop = sells.find((s) => s.build.route.includes(">"));
-  const singleHop = sells.filter((s) => !s.build.route.includes(">"));
-  const fullBurns = burns.length > 6 ? pack(burns, owner, blockhash).packed[0]?.items : undefined;
-  const biggest = [...okTxs].sort((a, b) => b.bytes - a.bytes)[0];
-  const list: ProbeRecipe[] = [];
-  if (burns.length >= 3) list.push({ id: "burns-3", what: "3 burns, small transaction", items: burns.slice(0, 3) });
-  if (burns.length >= 6) list.push({ id: "burns-6", what: "6 burns, medium transaction", items: burns.slice(0, 6) });
-  if (fullBurns && fullBurns.length > 6) list.push({ id: "burns-full", what: `${fullBurns.length} burns, near the size limit`, items: fullBurns });
-  if (multiHop) list.push({ id: "sell-multihop", what: `One multi-pool sale on its own (${nameOf(multiHop)})`, items: [multiHop] });
-  if (singleHop.length >= 2) {
-    list.push({ id: "two-sales", what: `Two single-pool sales together (${nameOf(singleHop[0])}, ${nameOf(singleHop[1])})`, items: singleHop.slice(0, 2) });
-  }
-  if (biggest) list.push({ id: "biggest", what: "Largest planned transaction (control, was red)", items: biggest.items });
-  return list;
-}
-
-function probeSet3(plan: Plan, owner: PublicKey, blockhash: string): ProbeRecipe[] {
-  const items = plan.transactions.filter((t) => t.sim.ok).flatMap((t) => t.items);
-  const burns = items.filter((i) => i.kind === "burn");
-  const list: ProbeRecipe[] = [];
-  // Burns only: each adds about 86 bytes and one closed account.
-  for (const n of [7, 8, 9, 10]) {
-    if (burns.length >= n) list.push({ id: `burns-${n}`, what: `${n} burns`, items: burns.slice(0, n) });
-  }
-  // Sales and burns packed under a cap: the largest transaction that fits.
-  for (const cap of [850, 950, 1050]) {
-    const bins = pack(items, owner, blockhash, cap).packed.filter((p) => p.items.some((i) => i.kind === "sell"));
-    const largest = bins.sort((a, b) => b.bytes - a.bytes)[0];
-    if (largest) list.push({ id: `mixed-under-${cap}`, what: `Sales and burns packed under ${cap} bytes`, items: largest.items });
-  }
-  return list;
 }

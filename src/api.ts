@@ -81,43 +81,6 @@ interface RpcTokenAccount {
 const KEYS_PER_CALL = 100; // getMultipleAccounts limit
 const CALLS_PER_BATCH = 5; // keeps each request well under the proxy's 64KB body cap
 
-/**
- * Total supply of each mint, read from chain. Used to tell NFTs (0 decimals,
- * supply of exactly 1) from fungible tokens. Mints the RPC doesn't return are
- * left out of the map.
- */
-export async function fetchMintSupplies(mints: string[]): Promise<Map<string, string>> {
-  const supplies = new Map<string, string>();
-  const chunks: string[][] = [];
-  for (let i = 0; i < mints.length; i += KEYS_PER_CALL) chunks.push(mints.slice(i, i + KEYS_PER_CALL));
-
-  for (let i = 0; i < chunks.length; i += CALLS_PER_BATCH) {
-    const group = chunks.slice(i, i + CALLS_PER_BATCH);
-    const results = (await getJson("/api/rpc", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(
-        group.map((keys, j) => ({
-          jsonrpc: "2.0",
-          id: j,
-          method: "getMultipleAccounts",
-          params: [keys, { encoding: "jsonParsed", commitment: "confirmed" }],
-        })),
-      ),
-    })) as Array<{ id: number; result?: { value: Array<RpcMintAccount | null> }; error?: { message: string } }>;
-
-    for (const r of results) {
-      if (r.error) throw new Error(r.error.message);
-      const keys = group[r.id] ?? [];
-      (r.result?.value ?? []).forEach((acct, k) => {
-        const supply = acct?.data?.parsed?.info?.supply;
-        if (typeof supply === "string" && keys[k]) supplies.set(keys[k], supply);
-      });
-    }
-  }
-  return supplies;
-}
-
 interface RpcMintAccount {
   data?: { parsed?: { info?: { supply?: string; mintAuthority?: string | null } } };
 }
@@ -167,15 +130,11 @@ const BALANCES_PER_PAGE = 100;
 const MAX_BALANCE_PAGES = 50; // matches the proxy's page limit
 
 /**
- * CoinGecko's view of the wallet: prices, values, pool reserves, listed-coin ids.
+ * CoinGecko's view of the wallet: prices, values, pool reserves, listed-coin
+ * ids, plus the SOL price from its native balance row (null if missing).
  * The endpoint returns 100 holdings per page with `total_holdings` alongside;
  * keep reading pages until a short page or the total is reached.
  */
-export async function fetchHoldings(owner: string): Promise<Holding[]> {
-  return (await fetchWallet(owner)).holdings;
-}
-
-/** CoinGecko's wallet view plus the SOL price from its native balance row (null if missing). */
 export async function fetchWallet(owner: string): Promise<{ holdings: Holding[]; solUsd: number | null }> {
   const balances: Array<Record<string, unknown>> = [];
   for (let page = 1; page <= MAX_BALANCE_PAGES; page++) {
