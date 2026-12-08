@@ -336,8 +336,8 @@ export default function App() {
   return (
     <main>
       <header>
-        <h1>longtail</h1>
-        <p className="tag">Clear the dead tokens out of your Solana wallet and take back the SOL locked in them.</p>
+        <h1>pristine</h1>
+        <p className="tag">Clean the dead tokens out of your Solana wallet and take back the SOL locked in them.</p>
       </header>
 
       {error && <p className="error">{error}</p>}
@@ -434,8 +434,6 @@ export default function App() {
 
       <footer className="muted">
         Data provided by CoinGecko · Sales routed by Jupiter · Nothing is signed without your approval in Phantom.
-        <br />
-        Dial: {DIAL_STYLE === "fan" ? "fan" : <a href="/">fan</a>} · {DIAL_STYLE === "bursts" ? "three bursts" : <a href="/bursts">three bursts</a>}
       </footer>
       <GuideLines />
       <SoundToggle />
