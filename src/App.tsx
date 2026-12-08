@@ -73,9 +73,12 @@ type Phase =
   | { name: "sending"; progress: Progress }
   | { name: "done" };
 
-const sol = (lamports: number | bigint) => (Number(lamports) / LAMPORTS_PER_SOL).toFixed(4);
+const sol = (lamports: number | bigint) => {
+  const v = Number(lamports) / LAMPORTS_PER_SOL;
+  return Math.abs(v) > 0 && Math.abs(v) < 0.001 ? v.toFixed(6) : v.toFixed(4);
+};
 const usd = (n: number | null) =>
-  n === null ? "—" : n < 0.01 ? (n === 0 ? "$0" : "<$0.01") : n.toLocaleString("en-GB", { style: "currency", currency: "USD" });
+  n === null ? "—" : n < 0.01 ? (n === 0 ? "$0" : "<$0.01") : n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 const short = (s: string) => (s.length > 28 ? `${s.slice(0, 27)}…` : s);
 const shortMint = (m: string) => `${m.slice(0, 4)}…${m.slice(-4)}`;
 
@@ -636,8 +639,9 @@ function Confirm({
         </li>
         <li>About {seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`} from your first approval to done.</li>
         <li>
-          Expected back: about <strong>{sol(net)} SOL</strong> ({sol(plan.depositLamports)} in deposits, {sol(plan.expectedLamports)} from
-          sales, minus {sol(fees)} in network fees). Sales can come in up to 3% lower.
+          Expected back: about <strong>{sol(net)} SOL</strong> ({sol(plan.depositLamports)} in deposits
+          {hasSales ? `, ${sol(plan.expectedLamports)} from sales` : ""}, minus {sol(fees)} in network fees).
+          {hasSales ? " Sales can come in up to 3% lower." : ""}
         </li>
       </ul>
       {plan.burns.length > 0 && (
