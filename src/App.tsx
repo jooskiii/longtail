@@ -493,11 +493,13 @@ function ChooseAndReview(props: {
         <div className="options">
           <div className="option disabled">
             <strong>Liquidate wallet</strong>
-            <span className="muted">Sell or burn every token. Coming soon.</span>
+            <span className="muted">Sell or burn every token.</span>
+            <ComingSoon />
           </div>
           <div className="option disabled">
             <strong>Dump memecoins</strong>
-            <span className="muted">Sell or burn every memecoin, using CoinGecko's categories. Coming soon.</span>
+            <span className="muted">Sell or burn every memecoin, using CoinGecko's categories.</span>
+            <ComingSoon />
           </div>
           <div className="option chosen">
             <strong>Rug removal</strong>
@@ -650,6 +652,29 @@ function ChooseAndReview(props: {
         )}
       </section>
     </>
+  );
+}
+
+const PRISM_COLOURS = ["#82daff", "#f9e471", "#efbc6b", "#f8ac9e", "#86d59c", "#fbb6ec", "#cebeef"];
+
+/** "COMING SOON" stamped over an option, each letter in the next prism colour. */
+function ComingSoon() {
+  let k = 0;
+  return (
+    <span className="soon">
+      <span className="sr-only">Coming soon</span>
+      <span aria-hidden="true">
+        {Array.from("COMING SOON", (ch, i) =>
+          ch === " " ? (
+            <span key={i}> </span>
+          ) : (
+            <span key={i} style={{ color: PRISM_COLOURS[k++ % PRISM_COLOURS.length] }}>
+              {ch}
+            </span>
+          ),
+        )}
+      </span>
+    </span>
   );
 }
 

@@ -242,7 +242,41 @@ input[type="radio"] {
 }
 
 .option.disabled {
+  position: relative;
   border-style: dashed;
+  color: #6e6e6e;
+}
+
+.option.disabled .muted {
+  color: #6e6e6e;
+}
+
+/* Stamped over options that aren't ready: each letter a prism colour, outlined in black like the fan. */
+.soon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  transform: rotate(-4deg);
+  -webkit-text-stroke: 1px var(--ink);
+  paint-order: stroke fill;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .option .muted {
