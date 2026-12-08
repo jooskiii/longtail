@@ -128,6 +128,10 @@ export default function App() {
   const [, setRouteTick] = useState(0);
   const [send, setSend] = useState<SendState | null>(null);
   const queue = useRef<RouteQueue | null>(null);
+  /** The wallet the page is about right now; work started for an earlier one checks this and stops. */
+  const ownerRef = useRef<string | null>(null);
+  const phaseRef = useRef<Phase>(phase);
+  phaseRef.current = phase;
 
   const selected = useMemo(
     () => (prep ? prep.rows.filter((r) => selectedByDial(r.verdict, dial)) : []),
@@ -144,6 +148,19 @@ export default function App() {
     queue.current.want(order.map((r) => r.mint));
   }, [included]);
 
+  /** Back to step 1 for a different wallet (or none): everything prepared for the last one is dropped. */
+  function startOver(next: string | null, isConnected: boolean) {
+    ownerRef.current = next;
+    queue.current = null;
+    setOwner(next);
+    setConnected(isConnected);
+    setPrep(null);
+    setRemoved(new Set());
+    setSend(null);
+    setDial("definitely");
+    setPhase({ name: "connect" });
+  }
+
   async function connect() {
     setError(null);
     const p = phantom();
@@ -153,13 +170,42 @@ export default function App() {
     }
     try {
       const { publicKey } = await p.connect();
-      setOwner(publicKey.toBase58());
-      setConnected(true);
-      setPrep(null);
+      startOver(publicKey.toBase58(), true);
     } catch (e) {
       setError(`Phantom didn't connect: ${String((e as Error).message ?? e)}`);
     }
   }
+
+  /** Disconnect, then connect again: Phantom connects whichever account is selected in it. */
+  async function connectAnother() {
+    const p = phantom();
+    try {
+      await p?.disconnect?.();
+    } catch {
+      /* already disconnected */
+    }
+    startOver(null, false);
+    await connect();
+  }
+
+  // Switching account inside Phantom restarts the page for the new wallet, unless a cleanup is being sent.
+  useEffect(() => {
+    const p = phantom();
+    if (!p?.on) return;
+    const onChange = (key: { toBase58(): string } | null) => {
+      if (!ownerRef.current || phaseRef.current.name === "sending") return;
+      if (key) {
+        if (key.toBase58() !== ownerRef.current) startOver(key.toBase58(), true);
+        return;
+      }
+      // The new account hasn't approved this site yet: ask without a pop-up, else go back to Connect.
+      p.connect({ onlyIfTrusted: true })
+        .then(({ publicKey }) => startOver(publicKey.toBase58(), true))
+        .catch(() => startOver(null, false));
+    };
+    p.on("accountChanged", onChange);
+    return () => (p.off ?? p.removeListener)?.call(p, "accountChanged", onChange);
+  }, []);
 
   function watch(event: FormEvent) {
     event.preventDefault();
@@ -169,9 +215,7 @@ export default function App() {
       return;
     }
     setError(null);
-    setOwner(a);
-    setConnected(false);
-    setPrep(null);
+    startOver(a, false);
   }
 
   async function prepare() {
@@ -216,6 +260,7 @@ export default function App() {
         rows.push({ ...base(a), verdict: c.verdict, reasons: c.reasons });
       }
 
+      if (ownerRef.current !== owner) return; // the wallet changed while this was running
       const skip = new Set(rows.filter((r) => r.valueUsd !== null && r.valueUsd < SKIP_ROUTE_BELOW_USD).map((r) => r.mint));
       queue.current = new RouteQueue(owner, holdings, skip, () => setRouteTick((t) => t + 1));
       setRemoved(new Set());
@@ -232,6 +277,7 @@ export default function App() {
       });
       setPhase({ name: "ready" });
     } catch (e) {
+      if (ownerRef.current !== owner) return;
       setError(`Preparing failed: ${String((e as Error).message ?? e)}`);
       setPhase({ name: "connect" });
     }
@@ -248,8 +294,10 @@ export default function App() {
       const holdings = await loadHoldings(prep.owner);
       const mints = [...sellMints, ...(closeEmpties ? prep.empties.map((r) => r.mint) : [])];
       const plan = await planCleanup(new PublicKey(prep.owner), holdings, routes, mints, MIN_SALE_LAMPORTS, (s) => step(s));
+      if (ownerRef.current !== prep.owner) return; // the wallet changed while this was running
       setPhase({ name: "confirm", plan });
     } catch (e) {
+      if (ownerRef.current !== prep.owner) return;
       setError(`Planning failed: ${String((e as Error).message ?? e)}`);
       setPhase({ name: "ready" });
     }
@@ -349,6 +397,17 @@ export default function App() {
             {connected ? "Connected" : "Looking at"}: <code>{shortMint(owner)}</code>
             {!connected && <span className="muted"> (read-only: connect Phantom to clean up)</span>}
           </p>
+        )}
+        {connected && (
+          <>
+            <button onClick={connectAnother} disabled={busy}>
+              Connect another wallet
+            </button>
+            <p className="small">
+              Phantom connects the account selected in it, so switch accounts there first. Switching in Phantom while
+              you're here also starts over with the new wallet.
+            </p>
+          </>
         )}
         {!connected && (
           <>
