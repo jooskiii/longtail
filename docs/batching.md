@@ -88,6 +88,14 @@ Two burn-only transactions that are each clean alone are flagged together. So Ph
 
 Together: 71 Dead-labelled tokens cleaned and their accounts closed; the wallet's SOL rose by about 0.138 SOL.
 
+## Preparation speed
+
+Before 8 Dec, preparing took 210–295 s for 53–73 tokens: one Jupiter route request every 3.2 s (our own 20/min swap limiter), then every simulation one at a time. Jupiter's free tier allows 1 request per second per organisation.
+
+Now: route requests go out 4 at a time and fall back to one per ~1.05 s after a 429; tokens CoinGecko values under $0.0005 skip the route request and are burned; simulations run 3 at a time. Measured in the lab on 27 tokens: routes 28.6 s (about 1.06 s each, Jupiter's ceiling), planning plus final simulation 0.9 s. A 70-token cleanup should prepare in roughly a minute instead of five.
+
+Further speed needs either a paid Jupiter tier or fetching routes in the background while the user reviews their tokens.
+
 ## Failures the planner now absorbs
 
 - **A broken sale route** (one Jupiter route failed on-chain even alone) used to fail its whole transaction. Every token from a failed transaction is now simulated on its own; a sale that still fails is burned instead, and the rest is repacked.
