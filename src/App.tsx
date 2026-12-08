@@ -1,6 +1,6 @@
 // longtail: connect → prepare → choose (option 3, rug removal, with the dial)
 // → review → confirm → send → receipt. Options 1 and 2 are placeholders.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { isPubkey } from "../worker/validate";
 import { PublicKey } from "@solana/web3.js";
 import { fetchMintInfo, fetchTokenAccounts, fetchWallet, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
@@ -653,6 +653,25 @@ function ChooseAndReview(props: {
   );
 }
 
+/** A flagged gap between CoinGecko's value and Jupiter's quote, with a note on hover or focus saying why. */
+function PriceGap({ text, noBuyer }: { text: string; noBuyer: boolean }) {
+  const id = useId();
+  return (
+    <span className="tip">
+      <span className="flag small" tabIndex={0} aria-describedby={id}>
+        {text}
+      </span>
+      <span role="tooltip" id={id} className="tip-box">
+        CoinGecko values a token at the price it last traded at in its pools, however long ago that was. It doesn't
+        say whether anyone would buy at that price now.{" "}
+        {noBuyer
+          ? "Jupiter looks for real buyers: no pool will take these tokens for more than a fraction of a cent, so they can't be sold and are burned to free the deposit instead."
+          : "Jupiter's quote is what the pools will actually pay for your tokens right now. When a pool has little left in it, selling into it moves the price, so you get far less."}
+      </span>
+    </span>
+  );
+}
+
 function SaleCell({ row, queue, solUsd }: { row: Row; queue: RouteQueue | null; solUsd: number | null }) {
   const entry = queue?.get(row.mint);
   if (!entry) return <span className="muted">checking…</span>;
@@ -662,7 +681,7 @@ function SaleCell({ row, queue, solUsd }: { row: Row; queue: RouteQueue | null; 
     return (
       <span>
         No buyer: burned
-        {listed && <div className="flag small">CoinGecko lists {usd(row.valueUsd)}</div>}
+        {listed && <PriceGap text={`CoinGecko lists ${usd(row.valueUsd)}`} noBuyer />}
       </span>
     );
   }
@@ -672,7 +691,7 @@ function SaleCell({ row, queue, solUsd }: { row: Row; queue: RouteQueue | null; 
     <span>
       {sol(r.build.outLamports)} SOL
       {saleUsd !== null && <div className="muted small">{usd(saleUsd)}</div>}
-      {gap && <div className="flag small">far below CoinGecko's {usd(row.valueUsd)}</div>}
+      {gap && <PriceGap text={`far below CoinGecko's ${usd(row.valueUsd)}`} noBuyer={false} />}
     </span>
   );
 }

@@ -160,6 +160,41 @@ input[type="radio"] {
   text-underline-offset: 3px;
 }
 
+/* A note that opens on hover or keyboard focus (the price-gap flags). */
+.tip {
+  position: relative;
+  display: block;
+}
+
+.tip .flag {
+  cursor: help;
+}
+
+.tip .flag:focus-visible {
+  outline: 1px dashed var(--ink);
+  outline-offset: 3px;
+}
+
+.tip-box {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: 280px;
+  padding: 10px 12px;
+  background: var(--ground);
+  border: 2px solid var(--ink);
+  font-size: 14px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.tip:hover .tip-box,
+.tip:focus-within .tip-box {
+  display: block;
+}
+
 /* Progress: the bar fills with the prism. */
 .progress progress {
   appearance: none;
@@ -456,10 +491,11 @@ footer {
   border-style: dashed;
 }
 
-/* Guide lines (src/GuideLines.tsx): 1px dashes, 2.5 on and 2.5 off, ends fading over the outer 10%. */
+/* Guide lines (src/GuideLines.tsx): 1px dashes, 2.5 on and 2.5 off, ends fading over the outer 10%.
+   They run behind the page, so anything drawn or written sits in front of them. */
 .gl {
   position: fixed;
-  z-index: 1000;
+  z-index: -1; /* behind everything: the fan, outlines and text sit on top of the lines */
   pointer-events: none;
   opacity: 0;
   transition:
