@@ -176,18 +176,6 @@ export default function App() {
     }
   }
 
-  /** Disconnect, then connect again: Phantom connects whichever account is selected in it. */
-  async function connectAnother() {
-    const p = phantom();
-    try {
-      await p?.disconnect?.();
-    } catch {
-      /* already disconnected */
-    }
-    startOver(null, false);
-    await connect();
-  }
-
   // Switching account inside Phantom restarts the page for the new wallet, unless a cleanup is being sent.
   useEffect(() => {
     const p = phantom();
@@ -397,17 +385,6 @@ export default function App() {
             {connected ? "Connected" : "Looking at"}: <code>{shortMint(owner)}</code>
             {!connected && <span className="muted"> (read-only: connect Phantom to clean up)</span>}
           </p>
-        )}
-        {connected && (
-          <>
-            <button onClick={connectAnother} disabled={busy}>
-              Connect another wallet
-            </button>
-            <p className="small">
-              Phantom connects the account selected in it, so switch accounts there first. Switching in Phantom while
-              you're here also starts over with the new wallet.
-            </p>
-          </>
         )}
         {!connected && (
           <>
