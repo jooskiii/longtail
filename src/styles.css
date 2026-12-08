@@ -1,11 +1,24 @@
+/* Look: white page, every letter black, one Arial weight; colour only in pictures (the
+   prism). Controls are square black outlines; dashed guide lines close on what you point at. */
 :root {
-  color-scheme: light dark;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 15px;
-  line-height: 1.55;
-  --muted: color-mix(in srgb, currentColor 55%, transparent);
-  --line: color-mix(in srgb, currentColor 18%, transparent);
-  --accent: #c2410c;
+  color-scheme: light;
+  --ground: #ffffff;
+  --ink: #000000;
+  --guide: #9f9f9f;
+  --sky: #82daff;
+  --butter: #f9e471;
+  --apricot: #efbc6b;
+  --coral: #f8ac9e;
+  --mint: #86d59c;
+  --pink: #fbb6ec;
+  --lilac: #cebeef;
+  --prism: linear-gradient(90deg, var(--sky) 0 14.3%, var(--butter) 0 28.6%, var(--apricot) 0 42.9%,
+      var(--coral) 0 57.1%, var(--mint) 0 71.4%, var(--pink) 0 85.7%, var(--lilac) 0);
+  --sans: Arial, "Liberation Sans", Arimo, Helvetica, sans-serif;
+  --ease: cubic-bezier(0.83, 0, 0.17, 1);
+  font: 400 18px/22px var(--sans);
+  color: var(--ink);
+  background: var(--ground);
 }
 
 body {
@@ -15,70 +28,223 @@ body {
 main {
   max-width: 760px;
   margin: 0 auto;
-  padding: 48px 20px 64px;
+  padding: 56px 24px 72px;
+}
+
+h1,
+h2 {
+  font-weight: 400;
+  letter-spacing: -0.02em;
 }
 
 h1 {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 48px;
+  line-height: 52px;
 }
 
 h2 {
-  margin-top: 2.2rem;
-  font-size: 1rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  margin: 44px 0 14px;
+  font-size: 24px;
+  line-height: 29.5px;
 }
 
-.tag,
-.muted {
-  color: var(--muted);
+p {
+  margin: 12px 0;
 }
 
 .tag {
-  margin-top: 4px;
+  margin-top: 8px;
+  max-width: 34em;
+}
+
+.muted {
+  color: var(--ink);
+}
+
+.small {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+code {
+  font-family: var(--sans);
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+/* Controls: square, 2px black outlines. Primary actions carry a prism band. */
+button {
+  padding: 9px 16px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+button.primary {
+  padding-bottom: 15px;
+  background: var(--prism) left bottom / 100% 6px no-repeat, var(--ground);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible,
+.dial label:focus-within {
+  outline: 1px dashed var(--ink);
+  outline-offset: 4px;
 }
 
 form {
   display: flex;
-  gap: 8px;
-  margin: 1.5rem 0;
+  gap: 10px;
+  margin: 16px 0;
 }
 
 input:not([type="checkbox"]):not([type="radio"]) {
   flex: 1;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 9px 12px;
   font: inherit;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 2px solid var(--ink);
+  border-radius: 0;
 }
 
-button {
-  padding: 10px 18px;
-  font: inherit;
-  border: 0;
-  border-radius: 6px;
-  background: var(--accent);
-  color: white;
-  cursor: pointer;
+input::placeholder {
+  color: var(--ink);
+  opacity: 0.5;
 }
 
-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--ink);
+}
+
+/* Messages: a black box; the error's border is dashed so it isn't told apart by colour. */
+.warn,
+.error {
+  padding: 10px 14px;
+  border: 2px solid var(--ink);
 }
 
 .error {
-  color: var(--accent);
+  border-style: dashed;
 }
 
-.stats {
-  padding-left: 1.1rem;
+.flag {
+  text-decoration: underline;
+  text-decoration-style: wavy;
+  text-underline-offset: 3px;
 }
 
+/* Progress: the bar fills with the prism. */
+.progress progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 14px;
+  border: 2px solid var(--ink);
+  background: var(--ground);
+}
+
+.progress progress::-webkit-progress-bar {
+  background: var(--ground);
+}
+
+.progress progress::-webkit-progress-value {
+  background: var(--prism);
+}
+
+.progress progress::-moz-progress-bar {
+  background: var(--prism);
+}
+
+.progress p {
+  margin: 6px 0 0;
+}
+
+/* Choosing: option cards and the dial. */
+.options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 2px solid var(--ink);
+}
+
+.option.chosen {
+  padding-top: 18px;
+  background: var(--prism) left top / 100% 6px no-repeat;
+}
+
+.option.disabled {
+  border-style: dashed;
+}
+
+.option .muted {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.dial {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.dial legend {
+  margin-bottom: 10px;
+}
+
+.dial label {
+  padding: 9px 14px;
+  border: 2px solid var(--ink);
+  cursor: pointer;
+}
+
+.dial label.on {
+  padding-bottom: 15px;
+  background: var(--prism) left bottom / 100% 6px no-repeat;
+}
+
+.dial input {
+  margin: 0 8px 0 0;
+}
+
+details {
+  margin: 16px 0;
+}
+
+summary {
+  cursor: pointer;
+}
+
+/* Tables: a black rule under the head, dashed guide-line rules between rows. */
 table {
   width: 100%;
   border-collapse: collapse;
@@ -87,163 +253,134 @@ table {
 th,
 td {
   text-align: left;
-  padding: 6px 8px 6px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 10px 8px 0;
   vertical-align: top;
+  border-bottom: 1px dashed var(--guide);
 }
 
 th {
-  font-weight: 600;
-}
-
-footer {
-  margin-top: 3rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-  font-size: 0.9rem;
-}
-
-a {
-  color: inherit;
-}
-
-section {
-  margin-top: 1.5rem;
-}
-
-.small {
-  font-size: 0.85rem;
-}
-
-.progress progress {
-  width: 100%;
-  height: 10px;
-  accent-color: var(--accent);
-}
-
-.progress p {
-  margin: 4px 0 0;
-}
-
-.options {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.option {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.option.chosen {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.option.disabled {
-  opacity: 0.55;
-}
-
-.dial {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 1rem 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.dial legend {
-  margin-bottom: 6px;
-  font-weight: 600;
-}
-
-.dial label {
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.dial label.on {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.dial input {
-  margin: 0 6px 0 0;
-}
-
-details {
-  margin: 1rem 0;
-}
-
-summary {
-  cursor: pointer;
-  font-weight: 600;
+  font-weight: 400;
+  border-bottom: 1px solid var(--ink);
 }
 
 table.review {
-  margin-top: 0.75rem;
-  font-size: 0.9rem;
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 20px;
 }
 
 tr.kept {
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 .badge {
   display: inline-block;
   padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.8rem;
-  border: 1px solid currentColor;
+  font-size: 14px;
+  line-height: 18px;
+  border: 1px solid var(--ink);
 }
 
 .badge.dead {
-  color: var(--accent);
+  border-width: 2px;
+}
+
+.badge.unlikely-to-recover {
+  border-style: dashed;
 }
 
 .evidence {
-  margin: 4px 0 0;
-  padding-left: 1rem;
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-
-.flag {
-  color: var(--accent);
-}
-
-.warn {
-  padding: 8px 12px;
-  border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 14px;
+  line-height: 18px;
 }
 
 .empties {
   display: block;
-  margin-top: 0.75rem;
+  margin-top: 12px;
 }
 
 .actions {
   display: flex;
-  gap: 8px;
-  margin-top: 1rem;
+  gap: 10px;
+  margin-top: 16px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
-.actions button:first-child {
-  background: transparent;
-  color: inherit;
-  border: 1px solid var(--line);
+footer {
+  margin-top: 56px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink);
+  font-size: 14px;
+  line-height: 18px;
+}
+
+/* Guide lines (src/GuideLines.tsx): 1px dashes, 2.5 on and 2.5 off, ends fading over the outer 10%. */
+.gl {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    top 1s var(--ease),
+    left 1s var(--ease),
+    opacity 1s var(--ease);
+}
+
+.guides.on .gl {
+  opacity: 1;
+}
+
+.gl.h {
+  left: 0;
+  width: 100vw;
+  height: 1px;
+  background: linear-gradient(to right, var(--guide) 50%, transparent 0) 0 0 / 5px 1px;
+  mask: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+}
+
+.gl.v {
+  top: 0;
+  width: 1px;
+  height: 100vh;
+  background: linear-gradient(to bottom, var(--guide) 50%, transparent 0) 0 0 / 1px 5px;
+  mask: linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+}
+
+.gl.t {
+  top: -1px;
+}
+
+.gl.b {
+  top: 100vh;
+}
+
+.gl.l {
+  left: -1px;
+}
+
+.gl.r {
+  left: 100vw;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gl {
+    transition: none;
+  }
 }
 
 @media (max-width: 640px) {
+  main {
+    padding-top: 40px;
+  }
+
+  h1 {
+    font-size: 40px;
+    line-height: 44px;
+  }
+
   .options {
     grid-template-columns: 1fr;
   }

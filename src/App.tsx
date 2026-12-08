@@ -21,6 +21,7 @@ import {
 import { confirmAll, sendSigned } from "./tx/send";
 import { sleep } from "./util";
 import { phantom } from "./wallet";
+import { GuideLines } from "./GuideLines";
 
 const MIN_SALE_LAMPORTS = 20_000n;
 const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
@@ -347,7 +348,7 @@ export default function App() {
         )}
         {!connected && (
           <>
-            <button onClick={connect}>Connect Phantom</button>
+            <button className="primary" onClick={connect}>Connect Phantom</button>
             <form onSubmit={watch}>
               <input
                 value={watchInput}
@@ -367,7 +368,7 @@ export default function App() {
           {phase.name === "preparing" ? (
             <ProgressBar progress={phase.progress} />
           ) : (
-            <button onClick={prepare} disabled={busy}>
+            <button className={prep ? undefined : "primary"} onClick={prepare} disabled={busy}>
               {prep ? "Prepare again" : "Prepare tokens"}
             </button>
           )}
@@ -430,6 +431,7 @@ export default function App() {
       <footer className="muted">
         Data provided by CoinGecko · Sales routed by Jupiter · Nothing is signed without your approval in Phantom.
       </footer>
+      <GuideLines />
     </main>
   );
 }
@@ -622,7 +624,7 @@ function ChooseAndReview(props: {
         {props.planning ? (
           <ProgressBar progress={props.planning} />
         ) : (
-          <button onClick={props.onPlan} disabled={props.disabled || (props.includedCount === 0 && !(props.closeEmpties && prep.empties.length))}>
+          <button className="primary" onClick={props.onPlan} disabled={props.disabled || (props.includedCount === 0 && !(props.closeEmpties && prep.empties.length))}>
             Prepare transactions
           </button>
         )}
