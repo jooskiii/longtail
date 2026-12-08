@@ -324,6 +324,20 @@ footer {
   line-height: 18px;
 }
 
+.sound-toggle {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 10;
+  padding: 5px 10px;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.sound-toggle[aria-pressed="false"] {
+  border-style: dashed;
+}
+
 /* Guide lines (src/GuideLines.tsx): 1px dashes, 2.5 on and 2.5 off, ends fading over the outer 10%. */
 .gl {
   position: fixed;

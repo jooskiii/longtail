@@ -21,7 +21,7 @@ import {
 import { confirmAll, sendSigned } from "./tx/send";
 import { sleep } from "./util";
 import { phantom } from "./wallet";
-import { GuideLines } from "./GuideLines";
+import { GuideLines, SoundToggle } from "./GuideLines";
 
 const MIN_SALE_LAMPORTS = 20_000n;
 const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
@@ -432,6 +432,7 @@ export default function App() {
         Data provided by CoinGecko · Sales routed by Jupiter · Nothing is signed without your approval in Phantom.
       </footer>
       <GuideLines />
+      <SoundToggle />
     </main>
   );
 }

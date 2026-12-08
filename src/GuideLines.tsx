@@ -2,7 +2,8 @@
 // on whatever control the pointer (or keyboard focus) is on, then slide back
 // out when it leaves. One set for the whole page, so moving from one button to
 // the next glides the lines across. Styles in styles.css (.gl).
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { onSoundChange, pingFor, setSound, soundAvailable, soundOn } from "./sound";
 
 /** What the lines frame: enabled buttons, dial positions, text inputs and disclosure summaries. */
 const TARGETS = 'button:not(:disabled), .dial label, summary, input:not([type="checkbox"]):not([type="radio"])';
@@ -37,7 +38,10 @@ export function GuideLines() {
       if (e.pointerType === "touch") return; // no hover on touch screens: lines would linger after a tap
       const el = targetOf(e.target);
       if (el) {
-        if (el !== target) open(el);
+        if (el !== target) {
+          open(el);
+          pingFor(el);
+        }
       } else close();
     };
     const onLeaveWindow = (e: PointerEvent) => {
@@ -74,5 +78,17 @@ export function GuideLines() {
       <div className="gl v l" />
       <div className="gl v r" />
     </div>
+  );
+}
+
+/** A small text button, top right, that turns the hover sounds on and off. */
+export function SoundToggle() {
+  const [on, setOn] = useState(soundOn());
+  useEffect(() => onSoundChange(setOn), []);
+  if (!soundAvailable()) return null;
+  return (
+    <button type="button" className="sound-toggle" aria-pressed={on} onClick={() => setSound(!on)}>
+      {on ? "Sound on" : "Sound off"}
+    </button>
   );
 }
