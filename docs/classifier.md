@@ -10,6 +10,20 @@
 
 "Busiest week" is the highest 7-day average of daily volume in the daily candles CoinGecko returns for the token (about six months); the signal is the last 30 days' average daily volume divided by it. A token with under a week of candles has no peak to compare, so only the $5,000 rule can catch it.
 
+### Evaluation
+
+Against the same 107 labelled tokens (12 Keep, 63 Dead, 31 Not sure), with signals from 7 Dec and mint authorities read live on 8 Dec:
+
+| Dial position | Keep flagged | Dead caught | Not sure flagged |
+|---|---|---|---|
+| Definitely dead | 0 | 25 | 1 |
+| Probably dead | 0 | 39 | 3 |
+| Maybe dead | 0 | 47 | 12 |
+
+v1 caught 39 at Maybe dead; v2 catches that many at Probably dead. The fade-from-peak rule is what reaches memecoins that still trade about $15,000 a month but at 4–9% of their busiest week. On a second junk wallet, Maybe dead now selects 4 of its 6 tokens (v1: 1); of the other two, one trades $130,000 a month and one is blocked by the veto.
+
+Of the 16 Dead tokens still missed at Maybe dead, 14 are blocked only by the mint-authority veto below, 1 has no CoinGecko pool data, and 1 still trades about $10,700 a month without having faded from its peak. 12 of the 31 Not-sure tokens are selected at Maybe dead, which is what that position is for.
+
 ### Why these numbers
 
 What other people call dead, from strictest to loosest:
@@ -25,7 +39,7 @@ Volume is the only signal used because it is the one every definition shares and
 
 Unchanged: a token whose issuer can still mint is not selected at any position. Stablecoins, staking receipts and vault tokens keep their mint authority and can go months without DEX volume while still being redeemable for their backing. Rug checkers (RugCheck, Solana Tracker) flag the same thing as a risk, because it lets a deployer print and dump. So the flag says "be careful", not "dead" or "alive", and it can only block a verdict.
 
-In the labelled wallet it blocks 13 tokens labelled Dead, 11 of them airdropped junk that CoinGecko doesn't list and GeckoTerminal hasn't verified. Narrowing the veto to listed or verified tokens at the Maybe position would catch most of those, but one Keep (an unlisted vault token) would then be selected. Left as is until more wallets are labelled.
+In the labelled wallet it blocks 15 tokens labelled Dead, 13 of them not listed on CoinGecko. Narrowing the veto to CoinGecko-listed tokens would catch 10 to 12 more Dead tokens per position, but would select 3 Keeps: an unlisted euro stablecoin at Probably dead, and a vault token and a staking receipt (both untraded for months) at the strict default. Burning those destroys real value, so the veto stays at every position.
 
 ## v1: three tiers for the dial (8 Dec 2026, superseded)
 
