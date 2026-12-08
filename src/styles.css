@@ -263,8 +263,13 @@ input[type="radio"] {
   letter-spacing: 0.06em;
   white-space: nowrap;
   transform: rotate(-4deg);
-  -webkit-text-stroke: 1px var(--ink);
+  -webkit-text-stroke: 2px var(--ink);
   paint-order: stroke fill;
+  /* a white halo knocks the grey text back where the letters cross it */
+  text-shadow:
+    0 0 2px var(--ground),
+    0 0 4px var(--ground),
+    0 0 6px var(--ground);
 }
 
 .sr-only {
