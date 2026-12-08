@@ -3,8 +3,8 @@
 // only fetched when it could decide a Dead verdict.
 import { needsGtScore, type Signals } from "./classify";
 import { mapLimit, sleep } from "./util";
+import { needsOlderPage, volumeStats } from "./volume";
 
-const DAY = 86_400;
 
 /** GET JSON from our proxy, waiting and retrying on 429. 404 means CoinGecko has no data. */
 async function get(path: string): Promise<{ status: number; body: unknown }> {
@@ -37,34 +37,22 @@ async function poolSignals(mint: string): Promise<Pick<Signals, "pools" | "vol24
   return { pools: data.length, vol24: data.reduce((sum, p) => sum + (num(p.attributes?.volume_usd?.h24) ?? 0), 0) };
 }
 
-/** 30-day volume, and how it compares with the busiest week in the candles returned (about six months). */
+/** 30-day volume, and how it compares with the busiest week in the last year (two pages of candles at most). */
 async function volumeSignals(mint: string, now: number): Promise<Pick<Signals, "vol30" | "peakRatio">> {
-  const { status, body } = await get(`/api/token/${mint}/ohlcv?timeframe=day`);
-  if (status === 404) return { vol30: 0, peakRatio: null }; // no candles at all: nothing has traded
+  const first = await candles(`/api/token/${mint}/ohlcv?timeframe=day`);
+  if (first === "none") return { vol30: 0, peakRatio: null }; // no candles at all: nothing has traded
+  if (first === null) return { vol30: null, peakRatio: null };
+  const before = needsOlderPage(first, now);
+  const older = before === null ? null : await candles(`/api/token/${mint}/ohlcv?timeframe=day&before=${before}`);
+  // Without the older page the peak is taken over six months, which only makes the ratio less likely to pass.
+  return volumeStats(Array.isArray(older) ? [...first, ...older] : first, now);
+}
+
+async function candles(path: string): Promise<unknown[][] | "none" | null> {
+  const { status, body } = await get(path);
+  if (status === 404) return "none";
   const list = (body as { data?: { attributes?: { ohlcv_list?: unknown[][] } } } | null)?.data?.attributes?.ohlcv_list;
-  if (!Array.isArray(list)) return { vol30: null, peakRatio: null };
-  // Daily volumes, oldest first, with days without a candle counted as zero.
-  const days = new Map<number, number>();
-  for (const c of list) {
-    const ts = num(c[0]);
-    if (ts === null) continue;
-    const d = Math.floor(ts / DAY);
-    days.set(d, (days.get(d) ?? 0) + (num(c[5]) ?? 0));
-  }
-  if (!days.size) return { vol30: 0, peakRatio: null };
-  const today = Math.floor(now / DAY);
-  const first = Math.min(...days.keys());
-  const series: number[] = [];
-  for (let d = first; d <= today; d++) series.push(days.get(d) ?? 0);
-  const vol30 = series.slice(-30).reduce((a, b) => a + b, 0);
-  let peak7 = 0;
-  for (let i = 6; i < series.length; i++) {
-    let sum = 0;
-    for (let j = i - 6; j <= i; j++) sum += series[j];
-    peak7 = Math.max(peak7, sum / 7);
-  }
-  const avg30 = vol30 / Math.min(30, series.length);
-  return { vol30, peakRatio: peak7 > 0 ? avg30 / peak7 : null };
+  return Array.isArray(list) ? list : null;
 }
 
 async function gtTransaction(mint: string): Promise<number | null> {

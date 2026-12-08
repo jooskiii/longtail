@@ -31,7 +31,7 @@ Every verdict needs positive evidence from several CoinGecko signals. Missing da
 |---|---|---|
 | Definitely dead (default) | Dead | under $5 traded in 30 days, under $1 in 24 hours, GeckoTerminal transaction score 0 |
 | Probably dead | Probably dead | under $1,000 in 30 days and under $50 in 24 hours |
-| Maybe dead | Unlikely to recover | under $5,000 in 30 days, or under $20,000 and down to 10% or less of its busiest week in the last six months |
+| Maybe dead | Unlikely to recover | under $5,000 in 30 days, or under $20,000 and down to 10% or less of its busiest week in the last year |
 
 The thresholds follow published definitions of a dead coin: dead-coin trackers' "under $1,000 of volume in three months", and Gandal et al.'s "abandoned" coin, whose average daily volume has fallen to 1% of its peak. The two looser positions are provisional. Rules, sources and the evaluation against a hand-labelled wallet: [docs/classifier.md](docs/classifier.md).
 

@@ -19,8 +19,8 @@ export interface Signals {
   vol30: number | null;
   /**
    * Last 30 days' average daily volume as a share of the token's busiest week
-   * (7-day average) in the candles CoinGecko returns, about six months. After
-   * Gandal et al. (2021), who call a coin abandoned at 1% of its peak.
+   * (7-day average) in the last year (src/volume.ts). After Gandal et al.
+   * (2021), who call a coin abandoned at 1% of its peak.
    */
   peakRatio: number | null;
   /** GeckoTerminal score's transaction component; only fetched when it can decide "Dead". */
@@ -101,7 +101,7 @@ export function classify(s: Signals): Classification {
   if (s.vol30 < THRESHOLDS.unlikely.vol30 || (s.vol30 < THRESHOLDS.unlikely.fadedVol30 && faded)) {
     const trend =
       s.peakRatio !== null && s.peakRatio < 0.5
-        ? [`trading at ${pct(s.peakRatio)} of its busiest week in the last six months`]
+        ? [`trading at ${pct(s.peakRatio)} of its busiest week in the last year`]
         : [];
     return { verdict: "unlikely-to-recover", reasons: [...evidence, ...trend, pools] };
   }

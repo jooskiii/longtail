@@ -1,28 +1,38 @@
 # Dead-token classifier
 
-## v2: looser Probably and Maybe, and a fade-from-peak signal (8 Dec 2026, provisional)
+## v2: looser Probably and Maybe, and a fade-from-peak signal (8 Dec 2026, provisional; peak window one year)
 
 | Dial position | Verdict | Rule |
 |---|---|---|
 | Definitely dead (default) | Dead | unchanged: under $5 traded in 30 days, under $1 in 24 hours, GeckoTerminal transaction score 0 |
 | Probably dead | Probably dead | under $1,000 in 30 days and under $50 in 24 hours |
-| Maybe dead | Unlikely to recover | under $5,000 in 30 days, or under $20,000 and down to 10% or less of its busiest week in the last six months |
+| Maybe dead | Unlikely to recover | under $5,000 in 30 days, or under $20,000 and down to 10% or less of its busiest week in the last year |
 
-"Busiest week" is the highest 7-day average of daily volume in the daily candles CoinGecko returns for the token (about six months); the signal is the last 30 days' average daily volume divided by it. A token with under a week of candles has no peak to compare, so only the $5,000 rule can catch it.
+"Busiest week" is the highest 7-day average of daily volume over the last 365 days of CoinGecko's daily candles; the signal is the last 30 days' average daily volume divided by it. One page of candles covers about six months, so tokens older than that cost a second request (`src/volume.ts`). A token with under a week of candles has no peak to compare, so only the $5,000 rule can catch it.
 
 ### Evaluation
 
-Against the same 107 labelled tokens (12 Keep, 63 Dead, 31 Not sure), with signals from 7 Dec and mint authorities read live on 8 Dec:
+Against the same 107 labelled tokens (12 Keep, 63 Dead, 31 Not sure), with pool counts and 24-hour volume from 7 Dec, and daily volume and mint authorities read live on 8 Dec:
 
 | Dial position | Keep flagged | Dead caught | Not sure flagged |
 |---|---|---|---|
 | Definitely dead | 0 | 25 | 1 |
 | Probably dead | 0 | 39 | 3 |
-| Maybe dead | 0 | 47 | 12 |
+| Maybe dead | 0 | 47 | 13 |
 
 v1 caught 39 at Maybe dead; v2 catches that many at Probably dead. The fade-from-peak rule is what reaches memecoins that still trade about $15,000 a month but at 4–9% of their busiest week. On a second junk wallet, Maybe dead now selects 4 of its 6 tokens (v1: 1); of the other two, one trades $130,000 a month and one is blocked by the veto.
 
-Of the 16 Dead tokens still missed at Maybe dead, 14 are blocked only by the mint-authority veto below, 1 has no CoinGecko pool data, and 1 still trades about $10,700 a month without having faded from its peak. 12 of the 31 Not-sure tokens are selected at Maybe dead, which is what that position is for.
+Of the 16 Dead tokens still missed at Maybe dead, 14 are blocked only by the mint-authority veto below, 1 has no CoinGecko pool data, and 1 still trades about $10,700 a month without having faded from its peak. 13 of the 31 Not-sure tokens are selected at Maybe dead, which is what that position is for (plus 1 unlabelled token).
+
+**Window and thresholds compared** (volume from 8 Dec, labelled wallet, Maybe dead):
+
+| Maybe rule | Keep | Dead | Not sure |
+|---|---|---|---|
+| under $20,000 and ≤10% of the busiest week in 6 months | 0 | 47 | 12 |
+| under $20,000 and ≤10% in a year (chosen) | 0 | 47 | 13 |
+| under $10,000 and ≤5% in a year | 0 | 46 | 11 |
+
+Looking back a year only adds tokens whose busiest week was 7–12 months ago; most peaks in this wallet were within six months. The tighter $10,000 / 5% version drops two memecoins still trading about $15,000 a month at 4–9% of their peak, which the wallet's owner counts as maybe dead.
 
 ### Why these numbers
 
