@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { isPubkey } from "../worker/validate";
 import { PublicKey } from "@solana/web3.js";
 import { fetchMintInfo, fetchTokenAccounts, fetchWallet, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
-import { classify, DIAL_LABEL, selectedByDial, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
+import { classify, selectedByDial, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
 import { fetchSignals } from "./signals";
 import { RouteQueue } from "./routeQueue";
 import { splitByScope } from "./scope";
@@ -22,6 +22,10 @@ import { confirmAll, sendSigned } from "./tx/send";
 import { sleep } from "./util";
 import { phantom } from "./wallet";
 import { GuideLines, SoundToggle } from "./GuideLines";
+import { BurstDial, FanDial } from "./dial";
+
+/** Two dial styles to compare: the fan on the main page, three bursts on /bursts. */
+const DIAL_STYLE: "fan" | "bursts" = location.pathname.replace(/\/+$/, "") === "/bursts" ? "bursts" : "fan";
 
 const MIN_SALE_LAMPORTS = 20_000n;
 const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
@@ -430,6 +434,8 @@ export default function App() {
 
       <footer className="muted">
         Data provided by CoinGecko · Sales routed by Jupiter · Nothing is signed without your approval in Phantom.
+        <br />
+        Dial: {DIAL_STYLE === "fan" ? "fan" : <a href="/">fan</a>} · {DIAL_STYLE === "bursts" ? "three bursts" : <a href="/bursts">three bursts</a>}
       </footer>
       <GuideLines />
       <SoundToggle />
@@ -454,6 +460,19 @@ function ChooseAndReview(props: {
 }) {
   const { prep, dial, selected, removed } = props;
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
+  const countBy = useMemo(
+    () => ({ definitely: counts("definitely"), probably: counts("probably"), maybe: counts("maybe") }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [prep.rows],
+  );
+  const rays = useMemo(
+    () =>
+      prep.rows
+        .filter((r) => selectedByDial(r.verdict, "maybe"))
+        .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || (b.valueUsd ?? -1) - (a.valueUsd ?? -1)),
+    [prep.rows],
+  );
+  const DialView = DIAL_STYLE === "bursts" ? BurstDial : FanDial;
   const notSelected = prep.rows
     .filter((r) => !selectedByDial(r.verdict, dial))
     .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
@@ -486,15 +505,15 @@ function ChooseAndReview(props: {
           </div>
         </div>
 
-        <fieldset className="dial" disabled={props.disabled}>
-          <legend>How sure should we be?</legend>
-          {(["definitely", "probably", "maybe"] as Dial[]).map((d) => (
-            <label key={d} className={dial === d ? "on" : ""}>
-              <input type="radio" name="dial" checked={dial === d} onChange={() => props.setDial(d)} />
-              {DIAL_LABEL[d]} <span className="muted">({counts(d)})</span>
-            </label>
-          ))}
-        </fieldset>
+        <h3 className="dial-q">How sure should we be?</h3>
+        <DialView
+          rays={rays}
+          dial={dial}
+          setDial={props.setDial}
+          counts={countBy}
+          removed={removed}
+          disabled={props.disabled}
+        />
         <p className="muted">
           {dial === "definitely"
             ? "Only tokens with no real trading left. Tested with no false positives on our labelled wallet."

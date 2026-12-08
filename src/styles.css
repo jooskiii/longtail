@@ -243,6 +243,124 @@ input[type="radio"] {
   margin: 0 8px 0 0;
 }
 
+/* The dial: a prism fan (one ray per token) or three bursts (/bursts). src/dial.tsx */
+.dial-q {
+  margin: 24px 0 8px;
+  font-weight: 400;
+  font-size: 18px;
+  line-height: 22px;
+}
+
+.fan-dial {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(200px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.fan {
+  position: relative;
+}
+
+.fan svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.fan.off svg {
+  pointer-events: none;
+}
+
+.fan .track {
+  fill: none;
+  stroke: var(--guide);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 2.5;
+}
+
+.fan .stop {
+  font: 14px var(--sans);
+  fill: var(--ink);
+}
+
+.fan .handle,
+.fan .hub,
+.burst .hub {
+  fill: var(--ground);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.fan .empty,
+.burst .empty {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.ray-label {
+  position: absolute;
+  z-index: 5;
+  transform: translate(10px, -50%);
+  max-width: 260px;
+  padding: 6px 10px;
+  background: var(--ground);
+  border: 2px solid var(--ink);
+  pointer-events: none;
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.positions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pos {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+
+.pos.on,
+.burst.on {
+  padding-bottom: 15px;
+  background: var(--prism) left bottom / 100% 6px no-repeat, var(--ground);
+}
+
+.bursts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.burst {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+.burst svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.burst-label {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+
 details {
   margin: 16px 0;
 }
@@ -402,7 +520,9 @@ footer {
     line-height: 44px;
   }
 
-  .options {
+  .options,
+  .fan-dial,
+  .bursts {
     grid-template-columns: 1fr;
   }
 }
