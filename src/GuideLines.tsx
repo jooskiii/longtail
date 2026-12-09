@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { onSoundChange, pingFor, setSound, soundAvailable, soundOn } from "./sound";
 
 /** What the lines frame: enabled buttons, dial positions, text inputs and disclosure summaries. */
-const TARGETS = 'button:not(:disabled), .dial label, summary, input:not([type="checkbox"]):not([type="radio"])';
+const TARGETS = 'button:not(:disabled), a.button, .dial label, summary, input:not([type="checkbox"]):not([type="radio"])';
 
 export function GuideLines() {
   const ref = useRef<HTMLDivElement>(null);

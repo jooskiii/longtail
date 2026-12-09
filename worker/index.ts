@@ -3,6 +3,7 @@ import type { AppEnv } from "./env";
 import { badRequest, cached, json } from "./http";
 import { buildSellToSol } from "./jupiter";
 import { rpcProxy } from "./rpc";
+import { scanApi, scanPage } from "./scanPage";
 import { intInRange, isPubkey } from "./validate";
 
 const SOLANA = "/onchain/networks/solana";
@@ -23,6 +24,8 @@ const TTL = {
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
+    // The shareable scan link: the app's page, with link-preview tags carrying the scan's numbers.
+    if (url.pathname.startsWith("/scan/") && request.method === "GET") return scanPage(request, url, env);
     if (!url.pathname.startsWith("/api/")) return new Response("Not found", { status: 404 });
 
     // Browsers send Origin on cross-site fetches; refuse anything not from our own page.
@@ -57,6 +60,8 @@ async function route(request: Request, url: URL, env: AppEnv, ctx: ExecutionCont
   const cache = (ttl: number, produce: () => Promise<Response>) => cached(request, ctx, ttl, produce);
 
   switch (`${kind}/${resource}`) {
+    case "wallet/scan":
+      return scanApi(url.origin, address, env, request.headers.get("CF-Connecting-IP") ?? "local");
     case "wallet/balances": {
       const page = intInRange(q.get("page") ?? "1", 1, 50);
       if (page === null) return badRequest("page must be 1-50");

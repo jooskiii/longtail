@@ -4,9 +4,11 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
-    // The React app is served as static files; only /api/* runs the Worker.
+    // The React app is served as static files. /api/* runs the Worker, and so does /scan/*,
+    // so it can add the scan's numbers to the page's link-preview tags.
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/scan/*"]
   },
   // Per-IP limits on the proxy so nobody can burn through your API quotas.
   // period must be 10 or 60 seconds. namespace_id just has to be unique in your account.
@@ -14,7 +16,9 @@
     // Per visitor IP. A 70-token cleanup bursts ~100 RPC calls (simulations, sends, status checks) within a minute.
     { "name": "API_LIMITER", "namespace_id": "1001", "simple": { "limit": 240, "period": 60 } },
     // Jupiter's free tier allows 60 requests a minute for the whole app; no single visitor should exceed that.
-    { "name": "SWAP_LIMITER", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
+    { "name": "SWAP_LIMITER", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
+    // A fresh wallet scan costs up to ~40 upstream calls; scans served from the cache don't count.
+    { "name": "SCAN_LIMITER", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
   "observability": { "enabled": true },
   // Custom domain. The Cache API only works here, not on workers.dev.

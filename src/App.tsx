@@ -195,6 +195,16 @@ export default function App() {
     return () => (p.off ?? p.removeListener)?.call(p, "accountChanged", onChange);
   }, []);
 
+  // Arriving from a scan link (/?wallet=…): look at that wallet read-only and start preparing straight away.
+  useEffect(() => {
+    const w = new URLSearchParams(location.search).get("wallet");
+    if (!w || !isPubkey(w)) return;
+    setWatchInput(w);
+    startOver(w, false);
+    void prepare(w);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function watch(event: FormEvent) {
     event.preventDefault();
     const a = watchInput.trim();
@@ -206,8 +216,9 @@ export default function App() {
     startOver(a, false);
   }
 
-  async function prepare() {
-    if (!owner) return;
+  async function prepare(who: string | null = owner) {
+    if (!who) return;
+    const owner = who;
     setError(null);
     const step = (label: string, done = 0, total = 1) => setPhase({ name: "preparing", progress: { label, done, total } });
     try {
@@ -408,7 +419,7 @@ export default function App() {
           {phase.name === "preparing" ? (
             <ProgressBar progress={phase.progress} />
           ) : (
-            <button className={prep ? undefined : "primary"} onClick={prepare} disabled={busy}>
+            <button className={prep ? undefined : "primary"} onClick={() => void prepare()} disabled={busy}>
               {prep ? "Prepare again" : "Prepare tokens"}
             </button>
           )}
