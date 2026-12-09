@@ -45,6 +45,16 @@ The review also puts CoinGecko's listed value next to Jupiter's live sale price.
 - Transactions without a sale go first, so a wallet with almost no SOL gets deposits back before any sale needs some.
 - Tested on a real junk wallet: 71 dead tokens cleaned in 2 approvals, every account closed, about 0.138 SOL recovered. Phantom currently shows a warning on any request that batches several transactions; a review with Phantom is under way. Details: [docs/batching.md](docs/batching.md).
 
+## Shareable scan
+
+`/scan/<wallet>` is a quick, read-only scan that anyone can open or share. Pasted into X, Telegram or Discord, the link's preview carries the numbers.
+
+- **Sell everything:** each token sold into its CoinGecko liquidity (`total_reserve_in_usd`) as if it were one constant-product pool, plus the deposit back from every account pristine can close, in SOL.
+- **Memecoins:** tokens in a CoinGecko "Meme" category (GeckoTerminal's categories for unlisted tokens worth a dollar or more), and what they'd sell for.
+- **No real market:** tokens with under $1,000 of liquidity, and the SOL locked in their accounts. This is broader than the autopsy's Dead verdicts, which come from trading history.
+
+It runs in one Worker call so it fits Cloudflare's free plan: one RPC batch, the wallet balances and day-cached category lookups. Scans are cached for 10 minutes; new ones are limited to 10 a minute per visitor. "Run the full autopsy" opens `/?wallet=<wallet>`, which looks at the wallet read-only and starts preparing.
+
 ## How CoinGecko API is used
 
 All calls go through the Worker in `worker/`, which holds the key server-side. Data is attributed wherever it's shown ("Data provided by CoinGecko").
@@ -54,7 +64,8 @@ All calls go through the Worker in `worker/`, which holds the key server-side. D
 | `GET /onchain/wallets/{address}/balances?networks=solana` | Names, symbols, values and listed-coin ids for every holding, and the SOL price |
 | `GET /onchain/networks/solana/tokens/{mint}/pools` | Whether the token has pools, and its 24-hour volume across them |
 | `GET /onchain/networks/solana/tokens/{mint}/ohlcv/day` | Volume over the last 30 and 90 days |
-| `GET /onchain/networks/solana/tokens/{mint}/info` | GeckoTerminal score's transaction component, for the Dead verdict |
+| `GET /onchain/networks/solana/tokens/{mint}/info` | GeckoTerminal score's transaction component, for the Dead verdict; GeckoTerminal categories in the scan |
+| `GET /coins/{id}` | A listed coin's categories, to count memecoins in the scan |
 
 The Worker also allowlists the holders chart, top holders, trades, liquidity events and wallet PnL endpoints, used in research and planned for a deeper per-token autopsy view.
 
