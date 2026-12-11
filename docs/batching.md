@@ -41,7 +41,7 @@ Page: `/execute.html`. One `signAndSendAllTransactions` call per approval.
 | 20 | Simulates fine. Shows the network fee (0.0001 SOL) and a "domain is new" notice. Approves and sends. |
 | 25, 50, 100, 200 | "Failed to simulate the results of this request", with only "Confirm (unsafe)" offered. |
 
-So longtail caps each approval at **20 transactions** (`MAX_TXS_PER_APPROVAL`), and splits bigger cleanups into several approvals, each rebuilt with a fresh blockhash right before it is shown. The cap sits between 20 and 24. Phantom's docs don't state a number, so it was measured here and may change.
+So pristine caps each approval at **20 transactions** (`MAX_TXS_PER_APPROVAL`), and splits bigger cleanups into several approvals, each rebuilt with a fresh blockhash right before it is shown. The cap sits between 20 and 24. Phantom's docs don't state a number, so it was measured here and may change.
 
 **Real cleanup:** 9 tokens (8 sold, 1 burned, 1 sale leftover burned) packed into 4 transactions. Prepared in 28 s, approved once in 15 s, all 4 finalized, all 9 token accounts closed on-chain. Expected return: 0.0159 SOL from sales + 0.0134 SOL of deposits, minus about 0.00003 SOL in fees. Phantom showed its red "This dApp could be malicious" warning, which was clicked through (see next section).
 
@@ -65,7 +65,7 @@ Probe transactions that change one thing at a time (test page, sign only, nothin
 | 9, 10, 11 burns | 1,002 / 1,088 / 1,174 | **red** |
 | Largest planned transactions (sales + burns) | 1,177 / 1,231 | **red** |
 
-Same number of closed accounts (6) was fine at 744 bytes and red at 1,177, so size, not content, is the trigger. Phantom appends Lighthouse assertion instructions to transactions it protects, and those need room; Phantom's docs advise splitting transactions that approach the size limit. The threshold sits between 983 and 1,002 bytes, so longtail packs to **950 bytes** (`WALLET_SAFE_TX_BYTES`). A sale that can't fit under that on its own is burned instead.
+Same number of closed accounts (6) was fine at 744 bytes and red at 1,177, so size, not content, is the trigger. Phantom appends Lighthouse assertion instructions to transactions it protects, and those need room; Phantom's docs advise splitting transactions that approach the size limit. The threshold sits between 983 and 1,002 bytes, so pristine packs to **950 bytes** (`WALLET_SAFE_TX_BYTES`). A sale that can't fit under that on its own is burned instead.
 
 Cost, measured on the same 70 tokens in the lab: **28 transactions** under the cap (was 19 at the full size), all passing simulation, largest 948 bytes; 43 sold and 27 burned, of which 4 were sales too big to fit and burned instead. That cost about 0.0005 SOL of sale value (0.0228 SOL from sales vs 0.0232) on top of 0.104 SOL of deposits returned. 28 transactions means 2 approvals instead of 1. Transaction v1 (4,096 bytes), which Phantom recommends where the signer supports it, would give the room back.
 

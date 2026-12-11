@@ -4,11 +4,11 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
-    // The React app is served as static files. /api/* runs the Worker, and so does /scan/*,
-    // so it can add the scan's numbers to the page's link-preview tags.
+    // The React app is served as static files, through the Worker: it answers /api/*, adds the
+    // scan's numbers to /scan/* pages, and redirects the old longtail.jooski.fun address.
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/scan/*"]
+    "run_worker_first": true
   },
   // Per-IP limits on the proxy so nobody can burn through your API quotas.
   // period must be 10 or 60 seconds. namespace_id just has to be unique in your account.

@@ -1,10 +1,10 @@
-# longtail
+# pristine
 
-Clear the dead tokens out of a Solana wallet, see the evidence for each verdict, and take back the SOL locked in them, in one wallet approval for most wallets.
+Clean the dead tokens out of a Solana wallet, see the evidence for each verdict, and take back the SOL locked in them, in one wallet approval for most wallets.
 
 Built for the **CoinGecko API × Superteam Long Tail hackathon** (December 2026).
 
-- **Live app:** https://longtail.jooski.fun
+- **Live app:** https://pristine.jooski.fun (formerly longtail.jooski.fun, which redirects). The code still calls itself longtail in places: the repository and the Cloudflare Worker kept that name.
 - **Demo video (≤ 3 min):** _TBD_
 - **Track:** _decided at submission_
 
@@ -17,10 +17,10 @@ _Add 2–4 screenshots or GIFs here before submitting._
 ## What it does
 
 1. **Connect Phantom**, or look at any wallet address read-only (everything works except approving).
-2. **Prepare.** longtail reads every token account, asks CoinGecko about each token and runs an autopsy on it, with a progress bar. NFTs and 0-decimal collectibles are counted and left alone: longtail covers fungible tokens only.
+2. **Prepare.** pristine reads every token account, asks CoinGecko about each token and runs an autopsy on it, with a progress bar. NFTs and 0-decimal collectibles are counted and left alone: pristine covers fungible tokens only.
 3. **Choose.** Rug removal takes only the tokens the autopsy finds dead. A three-position dial sets how sure it has to be: **Definitely dead**, **Probably dead** or **Maybe dead**. Each position shows how many tokens it selects and the deposits they hold.
 4. **Review.** A dropdown lists only the selected tokens, each with its verdict, the evidence behind it, CoinGecko's value and what Jupiter will actually pay for it. Untick anything you want to keep. Prices load in the background while you read. A second list shows every token that wasn't selected and why. Empty token accounts are closed for their deposits too.
-5. **Confirm.** longtail plans and simulates every transaction, then shows what will be sold, burned and closed, how many approvals Phantom will ask for, roughly how long it takes and how much SOL comes back.
+5. **Confirm.** pristine plans and simulates every transaction, then shows what will be sold, burned and closed, how many approvals Phantom will ask for, roughly how long it takes and how much SOL comes back.
 6. **Clean up.** Approve in Phantom; a progress bar follows each transaction to confirmation, and a receipt lists every token with its Solscan link and your balance change. Anything that didn't go through can be retried.
 
 ## The autopsy
@@ -35,7 +35,7 @@ Every verdict needs positive evidence from several CoinGecko signals. Missing da
 
 The thresholds follow published definitions of a dead coin: dead-coin trackers' "under $1,000 of volume in three months", and Gandal et al.'s "abandoned" coin, whose average daily volume has fallen to 1% of its peak. The two looser positions are provisional. Rules, sources and the evaluation against a hand-labelled wallet: [docs/classifier.md](docs/classifier.md).
 
-The review also puts CoinGecko's listed value next to Jupiter's live sale price. Dead pools keep their last traded price, so a token CoinGecko values at a few cents can have no buyer at all; longtail flags the gap.
+The review also puts CoinGecko's listed value next to Jupiter's live sale price. Dead pools keep their last traded price, so a token CoinGecko values at a few cents can have no buyer at all; pristine flags the gap.
 
 ## Cleaning up in as few approvals as possible
 

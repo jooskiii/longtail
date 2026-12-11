@@ -21,12 +21,22 @@ const TTL = {
   liquidityEvents: 3600,
 } as const;
 
+const SITE_HOST = "pristine.jooski.fun";
+const OLD_HOST = "longtail.jooski.fun";
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
+    // The site moved from longtail.jooski.fun to pristine.jooski.fun. Pages on the old address
+    // redirect; its API keeps answering, so a tab left open there still works.
+    if (url.hostname === OLD_HOST && !url.pathname.startsWith("/api/")) {
+      url.hostname = SITE_HOST;
+      return Response.redirect(url.toString(), 301);
+    }
     // The shareable scan link: the app's page, with link-preview tags carrying the scan's numbers.
     if (url.pathname.startsWith("/scan/") && request.method === "GET") return scanPage(request, url, env);
-    if (!url.pathname.startsWith("/api/")) return new Response("Not found", { status: 404 });
+    // Everything else that isn't the API is the app's static files.
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
 
     // Browsers send Origin on cross-site fetches; refuse anything not from our own page.
     const origin = request.headers.get("Origin");
