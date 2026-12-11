@@ -21,8 +21,12 @@
     { "name": "SCAN_LIMITER", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
   "observability": { "enabled": true },
-  // Custom domain. The Cache API only works here, not on workers.dev.
-  "routes": [{ "pattern": "longtail.jooski.fun", "custom_domain": true }],
+  // Custom domains. The Cache API only works on these, not on workers.dev.
+  // pristine.jooski.fun is the site; longtail.jooski.fun is its old address.
+  "routes": [
+    { "pattern": "pristine.jooski.fun", "custom_domain": true },
+    { "pattern": "longtail.jooski.fun", "custom_domain": true }
+  ],
   // Keep the workers.dev address as a fallback while the custom domain settles.
   "workers_dev": true,
   // Secrets (set with `npx wrangler secret put NAME`, never in this file):
