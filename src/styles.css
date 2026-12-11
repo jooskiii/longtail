@@ -909,9 +909,23 @@ footer {
     grid-template-columns: 1fr;
   }
 
+  .stats dl > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 10px 14px;
+  }
+
   .stats dl > div + div {
     border-left: 0;
     border-top: 1px dashed var(--guide);
+  }
+
+  .stats dd {
+    margin: 0;
+    font-size: 24px;
+    line-height: 28px;
   }
 }
 

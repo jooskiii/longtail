@@ -490,7 +490,7 @@ export default function App() {
     <main>
       <header>
         <h1>
-          pristine<span className="tagline">, keep your wallet clean</span>
+          pristine,<span className="tagline"> keep your wallet clean</span>
         </h1>
         {stage === "start" && (
           <p className="tag">Clean the dead tokens out of your Solana wallet and take back the SOL locked in them.</p>
