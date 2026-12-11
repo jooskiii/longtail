@@ -98,7 +98,8 @@ export default function BatchScan() {
     memesUsd: done.reduce((n, s) => n + s.memes.saleUsd, 0),
     sellSol: done.reduce((n, s) => n + (liquidationSol(s) ?? 0), 0),
     sellUsd: done.reduce((n, s) => n + s.saleUsd, 0),
-    rays: done.flatMap((s) => s.rays),
+    // Every wallet's tokens in one fan: the ones with a market first, then the rest.
+    rays: done.flatMap((s) => s.rays).sort((a, b) => b - a),
   };
 
   return (

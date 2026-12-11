@@ -11,8 +11,8 @@ export interface StatsSummary {
   lamports: number;
 }
 
-/** The Worker takes this many signatures per report. */
-const PER_REPORT = 10;
+/** The Worker takes up to ten signatures per report; five keeps each RPC batch light. */
+const PER_REPORT = 5;
 
 export async function fetchStats(): Promise<StatsSummary | null> {
   try {
@@ -28,17 +28,23 @@ interface RecordAnswer {
   rejected: Array<{ signature: string; why: string }>;
 }
 
+/** One report, tried up to three times while the Worker or its RPC is busy. */
 async function report(signatures: string[]): Promise<RecordAnswer | null> {
-  try {
-    const res = await fetch("/api/stats/record", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ signatures }),
-    });
-    return res.ok ? ((await res.json()) as RecordAnswer) : null;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch("/api/stats/record", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ signatures }),
+      });
+      if (res.ok) return (await res.json()) as RecordAnswer;
+      if (res.status !== 429 && res.status < 500) return null;
+    } catch {
+      /* network hiccup: try again */
+    }
+    await sleep(3_000 * (attempt + 1));
   }
+  return null;
 }
 
 /**

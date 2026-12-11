@@ -93,6 +93,8 @@ export async function recordApi(request: Request, env: AppEnv): Promise<Response
         })),
       ),
     });
+    // A busy RPC answers 429: pass that on, so the browser waits and tries again.
+    if (upstream.status === 429) return json({ error: "The Solana RPC is busy, try again shortly" }, 429, { "retry-after": "3" });
     if (!upstream.ok) return json({ error: "Couldn't reach the Solana RPC" }, 502);
     const answers = (await upstream.json()) as Array<{ id: number; result?: ParsedTx | null }>;
     const byId = new Map(answers.map((a) => [a.id, a.result ?? null]));
