@@ -3,7 +3,8 @@
 // Rays are drawn from CoinGecko verdicts already in hand; token names are
 // untrusted metadata and only ever rendered as text (rule 3).
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { DIAL_LABEL, selectedByDial, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
+import { DIAL_LABEL, selectedByDial, TIER_ALWAYS, TIER_RULES, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
+import { InfoTip } from "./InfoTip";
 import { ping } from "./sound";
 
 export interface DialRow {
@@ -72,27 +73,39 @@ function arrowKeys(e: KeyboardEvent, dial: Dial, setDial: (d: Dial) => void) {
   if (next === null || next < 0 || next >= DIALS.length) return;
   e.preventDefault();
   setDial(DIALS[next]);
-  (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+  e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
+}
+
+/** The rules behind one position, on an "i" beside it. */
+function TierInfo({ d }: { d: Dial }) {
+  return (
+    <InfoTip label={`What ${DIAL_LABEL[d]} means`}>
+      <span className="tip-title">{DIAL_LABEL[d]}</span>
+      {TIER_RULES[d]} {TIER_ALWAYS}
+    </InfoTip>
+  );
 }
 
 function Positions({ dial, setDial, counts, disabled }: Omit<DialProps, "rays" | "removed">) {
   return (
     <div className="positions" role="radiogroup" aria-label="How sure should we be?">
       {DIALS.map((d) => (
-        <button
-          key={d}
-          type="button"
-          role="radio"
-          aria-checked={dial === d}
-          tabIndex={dial === d ? 0 : -1}
-          className={`pos${dial === d ? " on" : ""}`}
-          disabled={disabled}
-          onClick={() => setDial(d)}
-          onKeyDown={(e) => arrowKeys(e, dial, setDial)}
-        >
-          <span>{DIAL_LABEL[d]}</span>
-          <span>{counts[d]}</span>
-        </button>
+        <div key={d} className="pos-row">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={dial === d}
+            tabIndex={dial === d ? 0 : -1}
+            className={`pos${dial === d ? " on" : ""}`}
+            disabled={disabled}
+            onClick={() => setDial(d)}
+            onKeyDown={(e) => arrowKeys(e, dial, setDial)}
+          >
+            <span>{DIAL_LABEL[d]}</span>
+            <span>{counts[d]}</span>
+          </button>
+          <TierInfo d={d} />
+        </div>
       ))}
     </div>
   );
@@ -263,8 +276,8 @@ export function BurstDial(props: DialProps) {
   return (
     <div className="bursts" role="radiogroup" aria-label="How sure should we be?">
       {DIALS.map((d, i) => (
+        <div key={d} className="burst-cell">
         <button
-          key={d}
           type="button"
           role="radio"
           aria-checked={dial === d}
@@ -287,6 +300,8 @@ export function BurstDial(props: DialProps) {
             <span>{counts[d]}</span>
           </span>
         </button>
+        <TierInfo d={d} />
+        </div>
       ))}
     </div>
   );

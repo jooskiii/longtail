@@ -1,6 +1,8 @@
-// longtail: connect → prepare → choose (option 3, rug removal, with the dial)
-// → review → confirm → send → receipt. Options 1 and 2 are placeholders.
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+// pristine: one stage at a time. Connect → autopsy → choose and review (option 3,
+// rug removal, with the dial) → confirm → clean up → receipt. Options 1 and 2 are placeholders.
+// Switching account in Phantom starts the next wallet, so several can be cleaned in a row.
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { isPubkey } from "../worker/validate";
 import { PublicKey } from "@solana/web3.js";
 import { fetchMintInfo, fetchTokenAccounts, fetchWallet, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
@@ -23,6 +25,8 @@ import { sleep } from "./util";
 import { phantom } from "./wallet";
 import { GuideLines, SoundToggle } from "./GuideLines";
 import { BurstDial, FanDial } from "./dial";
+import { fetchStats, recordCleanup, type StatsSummary } from "./stats";
+import { StatsRow } from "./StatsRow";
 
 /** Two dial styles to compare: the fan on the main page, three bursts on /bursts. */
 const DIAL_STYLE: "fan" | "bursts" = location.pathname.replace(/\/+$/, "") === "/bursts" ? "bursts" : "fan";
@@ -60,6 +64,8 @@ interface Progress {
 }
 
 interface SendState {
+  /** Tells this cleanup apart in the visit's running total. */
+  id: number;
   plan: Plan;
   remaining: PlannedTx[];
   sent: Array<{ tx: PlannedTx; signature: string }>;
@@ -114,8 +120,58 @@ function ProgressBar({ progress }: { progress: Progress }) {
   );
 }
 
+type Stage = "start" | "autopsy" | "choose" | "confirm" | "clean" | "done";
+
+const STAGE_OF: Record<Phase["name"], Stage> = {
+  connect: "start",
+  preparing: "autopsy",
+  ready: "choose",
+  planning: "choose",
+  confirm: "confirm",
+  sending: "clean",
+  done: "done",
+};
+
+const STEPS = ["Connect", "Choose and review", "Confirm", "Clean up"];
+const STEP_AT: Record<Stage, number> = { start: 0, autopsy: 1, choose: 1, confirm: 2, clean: 3, done: 4 };
+
+/** Where the cleanup is: done steps, the current one, the ones still to come. */
+function Steps({ stage }: { stage: Stage }) {
+  const at = STEP_AT[stage];
+  return (
+    <ol className="steps">
+      {STEPS.map((s, i) => (
+        <li key={s} className={i === at ? "now" : i < at ? "past" : undefined} aria-current={i === at ? "step" : undefined}>
+          {s}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** One wallet's cleanup in this visit; several when you switch accounts in Phantom between them. */
+interface SessionEntry {
+  id: number;
+  owner: string;
+  lamports: number;
+}
+
+function SessionTally({ session }: { session: SessionEntry[] }) {
+  if (!session.length) return null;
+  const wallets = new Set(session.map((e) => e.owner)).size;
+  const total = session.reduce((s, e) => s + e.lamports, 0);
+  return (
+    <p className="session">
+      This visit: {wallets} wallet{wallets === 1 ? "" : "s"} cleaned, {total >= 0 ? "+" : ""}
+      {sol(total)} SOL back.
+    </p>
+  );
+}
+
+const reduceMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 export default function App() {
-  const [phase, setPhase] = useState<Phase>({ name: "connect" });
+  const [phase, setPhaseNow] = useState<Phase>({ name: "connect" });
   const [error, setError] = useState<string | null>(null);
   const [owner, setOwner] = useState<string | null>(null);
   /** False when looking at a wallet by address: everything works except approving. */
@@ -127,11 +183,44 @@ export default function App() {
   const [closeEmpties, setCloseEmpties] = useState(true);
   const [, setRouteTick] = useState(0);
   const [send, setSend] = useState<SendState | null>(null);
+  const [session, setSession] = useState<SessionEntry[]>([]);
+  const [stats, setStats] = useState<StatsSummary | null>(null);
   const queue = useRef<RouteQueue | null>(null);
   /** The wallet the page is about right now; work started for an earlier one checks this and stops. */
   const ownerRef = useRef<string | null>(null);
   const phaseRef = useRef<Phase>(phase);
-  phaseRef.current = phase;
+  const stage = STAGE_OF[phase.name];
+
+  /**
+   * Move to a phase. When that means a new stage, the old one fades up and out and the next
+   * rises in (a view transition, where the browser has them); progress within a stage just updates.
+   */
+  const setPhase = useCallback((next: Phase) => {
+    const from = STAGE_OF[phaseRef.current.name];
+    phaseRef.current = next;
+    if (from === STAGE_OF[next.name] || typeof document.startViewTransition !== "function" || reduceMotion()) {
+      setPhaseNow(next);
+      return;
+    }
+    document.startViewTransition(() => {
+      flushSync(() => setPhaseNow(phaseRef.current));
+      window.scrollTo({ top: 0 });
+    });
+  }, []);
+
+  useEffect(() => {
+    void fetchStats().then(setStats);
+  }, []);
+
+  // Keyboard and screen-reader users land on the new stage's heading.
+  const firstStage = useRef(true);
+  useEffect(() => {
+    if (firstStage.current) {
+      firstStage.current = false;
+      return;
+    }
+    document.querySelector<HTMLElement>(".stage h2")?.focus({ preventScroll: true });
+  }, [stage]);
 
   const selected = useMemo(
     () => (prep ? prep.rows.filter((r) => selectedByDial(r.verdict, dial)) : []),
@@ -148,7 +237,7 @@ export default function App() {
     queue.current.want(order.map((r) => r.mint));
   }, [included]);
 
-  /** Back to step 1 for a different wallet (or none): everything prepared for the last one is dropped. */
+  /** Back to the start for a different wallet (or none): everything prepared for the last one is dropped. */
   function startOver(next: string | null, isConnected: boolean) {
     ownerRef.current = next;
     queue.current = null;
@@ -161,6 +250,13 @@ export default function App() {
     setPhase({ name: "connect" });
   }
 
+  /** Switch to a wallet and run the autopsy on it straight away. */
+  function begin(next: string, isConnected: boolean) {
+    setError(null);
+    startOver(next, isConnected);
+    void prepare(next);
+  }
+
   async function connect() {
     setError(null);
     const p = phantom();
@@ -170,29 +266,31 @@ export default function App() {
     }
     try {
       const { publicKey } = await p.connect();
-      startOver(publicKey.toBase58(), true);
+      begin(publicKey.toBase58(), true);
     } catch (e) {
       setError(`Phantom didn't connect: ${String((e as Error).message ?? e)}`);
     }
   }
 
-  // Switching account inside Phantom restarts the page for the new wallet, unless a cleanup is being sent.
+  // Switching account inside Phantom moves the page to the new wallet and prepares it, unless a
+  // cleanup is being sent. This is how several wallets are cleaned in a row: the visit's total keeps counting.
   useEffect(() => {
     const p = phantom();
     if (!p?.on) return;
     const onChange = (key: { toBase58(): string } | null) => {
       if (!ownerRef.current || phaseRef.current.name === "sending") return;
       if (key) {
-        if (key.toBase58() !== ownerRef.current) startOver(key.toBase58(), true);
+        if (key.toBase58() !== ownerRef.current) begin(key.toBase58(), true);
         return;
       }
       // The new account hasn't approved this site yet: ask without a pop-up, else go back to Connect.
       p.connect({ onlyIfTrusted: true })
-        .then(({ publicKey }) => startOver(publicKey.toBase58(), true))
+        .then(({ publicKey }) => begin(publicKey.toBase58(), true))
         .catch(() => startOver(null, false));
     };
     p.on("accountChanged", onChange);
     return () => (p.off ?? p.removeListener)?.call(p, "accountChanged", onChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Arriving from a scan link (/?wallet=…): look at that wallet read-only and start preparing straight away.
@@ -200,8 +298,7 @@ export default function App() {
     const w = new URLSearchParams(location.search).get("wallet");
     if (!w || !isPubkey(w)) return;
     setWatchInput(w);
-    startOver(w, false);
-    void prepare(w);
+    begin(w, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -212,8 +309,7 @@ export default function App() {
       setError("That isn't a valid Solana address.");
       return;
     }
-    setError(null);
-    startOver(a, false);
+    begin(a, false);
   }
 
   async function prepare(who: string | null = owner) {
@@ -351,6 +447,17 @@ export default function App() {
     fresh.forEach((s, i) => statuses.set(s.signature, confirmed[i]?.status ?? "unknown"));
     const balanceAfter = await getBalance(prep.owner).catch(() => null);
     const failedTxs = new Set(failed.map((f) => f.tx));
+    const landed = (sigs: typeof sent) => sigs.filter((s) => LANDED.has(statuses.get(s.signature) ?? "")).map((s) => s.signature);
+
+    // The public counter: the Worker checks each landed transaction on-chain before it counts.
+    const newlyLanded = landed(fresh);
+    if (newlyLanded.length) void recordCleanup(newlyLanded).then((s) => s && setStats(s));
+    // This visit's running total, across every wallet cleaned in a row. A retry of the same
+    // cleanup replaces its entry, since the balance change is measured from the same start.
+    if (balanceAfter !== null && landed(sent).length) {
+      const entry = { id: state.id, owner: prep.owner, lamports: balanceAfter - state.balanceBefore };
+      setSession((prev) => [...prev.filter((e) => e.id !== state.id), entry]);
+    }
     setSend({
       ...state,
       remaining: remaining.filter((t) => !done.has(t)),
@@ -366,6 +473,7 @@ export default function App() {
     if (!prep) return;
     const balanceBefore = await getBalance(prep.owner).catch(() => prep.balance);
     const state: SendState = {
+      id: Date.now(),
       plan,
       remaining: plan.transactions.filter((t) => t.sim.ok),
       sent: [],
@@ -378,28 +486,45 @@ export default function App() {
     await approve(state);
   }
 
-  const busy = phase.name === "preparing" || phase.name === "planning" || phase.name === "sending";
-
   return (
     <main>
       <header>
-        <h1>pristine</h1>
-        <p className="tag">Clean the dead tokens out of your Solana wallet and take back the SOL locked in them.</p>
+        <h1>
+          pristine<span className="tagline">, keep your wallet clean</span>
+        </h1>
+        {stage === "start" && (
+          <p className="tag">Clean the dead tokens out of your Solana wallet and take back the SOL locked in them.</p>
+        )}
       </header>
+
+      {stage !== "start" && <Steps stage={stage} />}
+      {owner && stage !== "start" && (
+        <p className="wallet-line small">
+          {connected ? "Connected" : "Looking at"} <code>{shortMint(owner)}</code>
+          {!connected && " (read-only: connect Phantom as this wallet to clean it)"}
+          {stage !== "clean" && (
+            <>
+              {" · "}
+              <button type="button" className="link" onClick={() => startOver(null, false)}>
+                Start over
+              </button>
+            </>
+          )}
+        </p>
+      )}
 
       {error && <p className="error">{error}</p>}
 
-      <section>
-        <h2>1. Connect</h2>
-        {owner && (
-          <p>
-            {connected ? "Connected" : "Looking at"}: <code>{shortMint(owner)}</code>
-            {!connected && <span className="muted"> (read-only: connect Phantom to clean up)</span>}
-          </p>
-        )}
-        {!connected && (
-          <>
-            <button className="primary" onClick={connect}>Connect Phantom</button>
+      <div className="stage" key={stage}>
+        {stage === "start" && (
+          <section>
+            <h2 tabIndex={-1}>Connect a wallet</h2>
+            <SessionTally session={session} />
+            <div className="actions">
+              <button className="primary" onClick={connect}>
+                Connect Phantom
+              </button>
+            </div>
             <form onSubmit={watch}>
               <input
                 value={watchInput}
@@ -409,84 +534,93 @@ export default function App() {
               />
               <button type="submit">Look</button>
             </form>
-          </>
-        )}
-      </section>
-
-      {owner && (
-        <section>
-          <h2>2. Prepare your tokens</h2>
-          {phase.name === "preparing" ? (
-            <ProgressBar progress={phase.progress} />
-          ) : (
-            <button className={prep ? undefined : "primary"} onClick={() => void prepare()} disabled={busy}>
-              {prep ? "Prepare again" : "Prepare tokens"}
-            </button>
-          )}
-          {prep && phase.name !== "preparing" && (
-            <p className="muted">
-              {prep.rows.length} tokens checked, {prep.empties.length} empty accounts, {prep.frozen.length} frozen. Not
-              touched: {prep.nftCount} NFTs and {prep.collectibleCount} collectibles. SOL balance {sol(prep.balance)}.
+            <p className="small">
+              Several wallets? <a href="/scan">Scan them all at once</a>, or clean them one after another: when a wallet is
+              done, switch account in Phantom and the next is prepared straight away.
             </p>
-          )}
-        </section>
-      )}
+            <StatsRow stats={stats} />
+          </section>
+        )}
 
-      {prep && phase.name !== "preparing" && (
-        <ChooseAndReview
-          prep={prep}
-          dial={dial}
-          setDial={setDial}
-          selected={selected}
-          removed={removed}
-          setRemoved={setRemoved}
-          closeEmpties={closeEmpties}
-          setCloseEmpties={setCloseEmpties}
-          queue={queue.current}
-          disabled={busy || phase.name === "confirm" || phase.name === "done"}
-          onPlan={makePlan}
-          planning={phase.name === "planning" ? phase.progress : null}
-          includedCount={included.length}
-        />
-      )}
+        {stage === "autopsy" && phase.name === "preparing" && (
+          <section>
+            <h2 tabIndex={-1}>Running the autopsy</h2>
+            <ProgressBar progress={phase.progress} />
+            <p className="small">
+              Each token is judged on its CoinGecko trading data: pools, volume over the last day, month and year. Data
+              provided by CoinGecko.
+            </p>
+            <SessionTally session={session} />
+          </section>
+        )}
 
-      {phase.name === "confirm" && prep && (
-        <Confirm
-          plan={phase.plan}
-          prep={prep}
-          canApprove={connected}
-          onBack={() => setPhase({ name: "ready" })}
-          onApprove={() => startSending(phase.plan)}
-        />
-      )}
+        {stage === "choose" && prep && (
+          <ChooseAndReview
+            prep={prep}
+            dial={dial}
+            setDial={setDial}
+            selected={selected}
+            removed={removed}
+            setRemoved={setRemoved}
+            closeEmpties={closeEmpties}
+            setCloseEmpties={setCloseEmpties}
+            queue={queue.current}
+            disabled={phase.name === "planning"}
+            onPlan={makePlan}
+            planning={phase.name === "planning" ? phase.progress : null}
+            includedCount={included.length}
+            session={session}
+          />
+        )}
 
-      {phase.name === "sending" && (
-        <section>
-          <h2>5. Cleaning up</h2>
-          <ProgressBar progress={phase.progress} />
-        </section>
-      )}
+        {phase.name === "confirm" && prep && (
+          <Confirm
+            plan={phase.plan}
+            prep={prep}
+            canApprove={connected}
+            onBack={() => setPhase({ name: "ready" })}
+            onApprove={() => startSending(phase.plan)}
+          />
+        )}
 
-      {phase.name === "done" && send && prep && (
-        <Receipt
-          send={send}
-          prep={prep}
-          onRetry={() => approve(send)}
-          onAgain={() => {
-            setSend(null);
-            void prepare();
-          }}
-        />
-      )}
+        {phase.name === "sending" && (
+          <section>
+            <h2 tabIndex={-1}>Cleaning up</h2>
+            <ProgressBar progress={phase.progress} />
+            <p className="small">Keep this page open until it's done.</p>
+          </section>
+        )}
+
+        {phase.name === "done" && send && prep && (
+          <Receipt
+            send={send}
+            prep={prep}
+            connected={connected}
+            session={session}
+            stats={stats}
+            onRetry={() => approve(send)}
+            onAgain={() => {
+              setSend(null);
+              void prepare();
+            }}
+          />
+        )}
+      </div>
 
       <footer className="muted">
-        Data provided by CoinGecko · Sales routed by Jupiter · Nothing is signed without your approval in Phantom.
+        Data provided by CoinGecko · Sales routed by Jupiter · Nothing is signed without your approval in Phantom ·
+        Something wrong?{" "}
+        <a href="https://x.com/jooskiii" target="_blank" rel="noopener noreferrer">
+          @jooskiii on X
+        </a>
       </footer>
       <GuideLines />
       <SoundToggle />
     </main>
   );
 }
+
+const LANDED = new Set(["confirmed", "finalized"]);
 
 function ChooseAndReview(props: {
   prep: Prepared;
@@ -502,6 +636,7 @@ function ChooseAndReview(props: {
   onPlan: () => void;
   planning: Progress | null;
   includedCount: number;
+  session: SessionEntry[];
 }) {
   const { prep, dial, selected, removed } = props;
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
@@ -532,171 +667,172 @@ function ChooseAndReview(props: {
   };
 
   return (
-    <>
-      <section>
-        <h2>3. Choose what to clear</h2>
-        <div className="options">
-          <div className="option disabled">
-            <strong>Liquidate wallet</strong>
-            <span className="muted">Sell or burn every token.</span>
-            <ComingSoon />
-          </div>
-          <div className="option disabled">
-            <strong>Dump memecoins</strong>
-            <span className="muted">Sell or burn every memecoin, using CoinGecko's categories.</span>
-            <ComingSoon />
-          </div>
-          <div className="option chosen">
-            <strong>Rug removal</strong>
-            <span className="muted">Only tokens the autopsy finds dead, judged on CoinGecko data.</span>
-          </div>
+    <section>
+      <h2 tabIndex={-1}>Choose what to clear</h2>
+      <p className="small">
+        {prep.rows.length} tokens checked, {prep.empties.length} empty accounts, {prep.frozen.length} frozen. Not touched:{" "}
+        {prep.nftCount} NFTs and {prep.collectibleCount} collectibles. SOL balance {sol(prep.balance)}.
+      </p>
+      <SessionTally session={props.session} />
+      <div className="options">
+        <div className="option disabled">
+          <strong>Liquidate wallet</strong>
+          <span className="muted">Sell or burn every token.</span>
+          <ComingSoon />
         </div>
+        <div className="option disabled">
+          <strong>Dump memecoins</strong>
+          <span className="muted">Sell or burn every memecoin, using CoinGecko's categories.</span>
+          <ComingSoon />
+        </div>
+        <div className="option chosen">
+          <strong>Rug removal</strong>
+          <span className="muted">Only tokens the autopsy finds dead, judged on CoinGecko data.</span>
+        </div>
+      </div>
 
-        <h3 className="dial-q">How sure should we be?</h3>
-        <DialView
-          rays={rays}
-          dial={dial}
-          setDial={props.setDial}
-          counts={countBy}
-          removed={removed}
-          disabled={props.disabled}
-        />
-        <p className="muted">
-          {dial === "definitely"
-            ? "Only tokens with no real trading left. Tested with no false positives on our labelled wallet."
-            : "Looser: also takes tokens that still trade a little but are unlikely to recover. More likely to include something you'd keep, so check the review."}
-        </p>
-        <p>
-          <strong>{props.includedCount}</strong> tokens selected
-          {props.closeEmpties && prep.empties.length ? <> and {prep.empties.length} empty accounts</> : null}. Deposits to
-          reclaim: <strong>{sol(deposits)} SOL</strong>, plus whatever the tokens sell for.
-        </p>
-      </section>
+      <h3 className="dial-q">How sure should we be?</h3>
+      <DialView
+        rays={rays}
+        dial={dial}
+        setDial={props.setDial}
+        counts={countBy}
+        removed={removed}
+        disabled={props.disabled}
+      />
+      <p className="muted">
+        {dial === "definitely"
+          ? "Only tokens with no real trading left. Tested with no false positives on our labelled wallet."
+          : "Looser: also takes tokens that still trade a little but are unlikely to recover. More likely to include something you'd keep, so check the review."}
+      </p>
+      <p>
+        <strong>{props.includedCount}</strong> tokens selected
+        {props.closeEmpties && prep.empties.length ? <> and {prep.empties.length} empty accounts</> : null}. Deposits to
+        reclaim: <strong>{sol(deposits)} SOL</strong>, plus whatever the tokens sell for.
+      </p>
 
-      <section>
-        <h2>4. Review</h2>
-        <details>
-          <summary>
-            Check the {selected.length} selected tokens and untick any you want to keep
-          </summary>
-          {selected.length === 0 ? (
-            <p className="muted">Nothing at this setting. Try a looser position on the dial.</p>
-          ) : (
-            <table className="review">
-              <thead>
-                <tr>
-                  <th>Clear</th>
-                  <th>Token</th>
-                  <th>Verdict and evidence</th>
-                  <th>CoinGecko value</th>
-                  <th>Sells for</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selected.map((r) => (
-                  <tr key={r.mint} className={removed.has(r.mint) ? "kept" : ""}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={!removed.has(r.mint)}
-                        onChange={() => toggle(r.mint)}
-                        disabled={props.disabled}
-                        aria-label={`Clear ${r.label}`}
-                      />
-                    </td>
-                    <td>
-                      {r.label}
-                      <div className="muted small">{shortMint(r.mint)}</div>
-                    </td>
-                    <td>
-                      <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
-                      <ul className="evidence">
-                        {r.reasons.map((x) => (
-                          <li key={x}>{x}</li>
-                        ))}
-                      </ul>
-                    </td>
-                    <td>{usd(r.valueUsd)}</td>
-                    <td>
-                      <SaleCell row={r} queue={props.queue} solUsd={prep.solUsd} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {prep.empties.length > 0 && (
-            <label className="empties">
-              <input
-                type="checkbox"
-                checked={props.closeEmpties}
-                onChange={(e) => props.setCloseEmpties(e.target.checked)}
-                disabled={props.disabled}
-              />
-              Also close {prep.empties.length} empty token accounts ({sol(prep.empties.reduce((s, r) => s + r.lamports, 0))}{" "}
-              SOL in deposits, nothing in them to lose)
-            </label>
-          )}
-          <p className="muted small">Data provided by CoinGecko. Sale prices are live Jupiter quotes and refresh before you confirm.</p>
-        </details>
-
-        <details>
-          <summary>
-            Not selected at this setting ({notSelected.length + prep.frozen.length}): why
-          </summary>
+      <h3 className="dial-q">Review</h3>
+      <details>
+        <summary>
+          Check the {selected.length} selected tokens and untick any you want to keep
+        </summary>
+        {selected.length === 0 ? (
+          <p className="muted">Nothing at this setting. Try a looser position on the dial.</p>
+        ) : (
           <table className="review">
             <thead>
               <tr>
+                <th>Clear</th>
                 <th>Token</th>
-                <th>Verdict</th>
-                <th>Why it isn't selected</th>
+                <th>Verdict and evidence</th>
+                <th>CoinGecko value</th>
+                <th>Sells for</th>
               </tr>
             </thead>
             <tbody>
-              {notSelected.map((r) => (
-                <tr key={r.mint}>
+              {selected.map((r) => (
+                <tr key={r.mint} className={removed.has(r.mint) ? "kept" : ""}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={!removed.has(r.mint)}
+                      onChange={() => toggle(r.mint)}
+                      disabled={props.disabled}
+                      aria-label={`Clear ${r.label}`}
+                    />
+                  </td>
                   <td>
                     {r.label}
                     <div className="muted small">{shortMint(r.mint)}</div>
                   </td>
                   <td>
                     <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
-                  </td>
-                  <td>
                     <ul className="evidence">
-                      {(r.verdict === "not-classified" ? r.reasons : [`Only selected further along the dial`, ...r.reasons]).map(
-                        (x) => (
-                          <li key={x}>{x}</li>
-                        ),
-                      )}
+                      {r.reasons.map((x) => (
+                        <li key={x}>{x}</li>
+                      ))}
                     </ul>
                   </td>
-                </tr>
-              ))}
-              {prep.frozen.map((r) => (
-                <tr key={`f${r.mint}`}>
+                  <td>{usd(r.valueUsd)}</td>
                   <td>
-                    {r.label}
-                    <div className="muted small">{shortMint(r.mint)}</div>
+                    <SaleCell row={r} queue={props.queue} solUsd={prep.solUsd} />
                   </td>
-                  <td>Frozen</td>
-                  <td className="muted">Frozen by its issuer, so it can't be sold, burned or closed.</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="muted small">Data provided by CoinGecko.</p>
-        </details>
-
-        {props.planning ? (
-          <ProgressBar progress={props.planning} />
-        ) : (
-          <button className="primary" onClick={props.onPlan} disabled={props.disabled || (props.includedCount === 0 && !(props.closeEmpties && prep.empties.length))}>
-            Prepare transactions
-          </button>
         )}
-      </section>
-    </>
+        {prep.empties.length > 0 && (
+          <label className="empties">
+            <input
+              type="checkbox"
+              checked={props.closeEmpties}
+              onChange={(e) => props.setCloseEmpties(e.target.checked)}
+              disabled={props.disabled}
+            />
+            Also close {prep.empties.length} empty token accounts ({sol(prep.empties.reduce((s, r) => s + r.lamports, 0))}{" "}
+            SOL in deposits, nothing in them to lose)
+          </label>
+        )}
+        <p className="muted small">Data provided by CoinGecko. Sale prices are live Jupiter quotes and refresh before you confirm.</p>
+      </details>
+
+      <details>
+        <summary>
+          Not selected at this setting ({notSelected.length + prep.frozen.length}): why
+        </summary>
+        <table className="review">
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th>Verdict</th>
+              <th>Why it isn't selected</th>
+            </tr>
+          </thead>
+          <tbody>
+            {notSelected.map((r) => (
+              <tr key={r.mint}>
+                <td>
+                  {r.label}
+                  <div className="muted small">{shortMint(r.mint)}</div>
+                </td>
+                <td>
+                  <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
+                </td>
+                <td>
+                  <ul className="evidence">
+                    {(r.verdict === "not-classified" ? r.reasons : [`Only selected further along the dial`, ...r.reasons]).map(
+                      (x) => (
+                        <li key={x}>{x}</li>
+                      ),
+                    )}
+                  </ul>
+                </td>
+              </tr>
+            ))}
+            {prep.frozen.map((r) => (
+              <tr key={`f${r.mint}`}>
+                <td>
+                  {r.label}
+                  <div className="muted small">{shortMint(r.mint)}</div>
+                </td>
+                <td>Frozen</td>
+                <td className="muted">Frozen by its issuer, so it can't be sold, burned or closed.</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted small">Data provided by CoinGecko.</p>
+      </details>
+
+      {props.planning ? (
+        <ProgressBar progress={props.planning} />
+      ) : (
+        <button className="primary" onClick={props.onPlan} disabled={props.disabled || (props.includedCount === 0 && !(props.closeEmpties && prep.empties.length))}>
+          Prepare transactions
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -790,7 +926,7 @@ function Confirm({
   const seconds = approvals * 25 + ok.length;
   return (
     <section>
-      <h2>Confirm</h2>
+      <h2 tabIndex={-1}>Confirm</h2>
       <ul>
         <li>
           Sell {plan.sells.length}, burn {plan.burns.length}, close {plan.closes.length} empty accounts.
@@ -849,14 +985,30 @@ function Confirm({
   );
 }
 
-function Receipt({ send, prep, onRetry, onAgain }: { send: SendState; prep: Prepared; onRetry: () => void; onAgain: () => void }) {
+function Receipt({
+  send,
+  prep,
+  connected,
+  session,
+  stats,
+  onRetry,
+  onAgain,
+}: {
+  send: SendState;
+  prep: Prepared;
+  connected: boolean;
+  session: SessionEntry[];
+  stats: StatsSummary | null;
+  onRetry: () => void;
+  onAgain: () => void;
+}) {
   const name = (m: string) => prep.rows.find((r) => r.mint === m)?.label ?? prep.empties.find((r) => r.mint === m)?.label ?? shortMint(m);
   const landed = send.sent.filter((s) => ["confirmed", "finalized"].includes(send.statuses.get(s.signature) ?? ""));
   const change = send.balanceAfter !== null ? send.balanceAfter - send.balanceBefore : null;
   const verb = { sell: "Sold", burn: "Burned", close: "Closed (empty)" } as const;
   return (
     <section>
-      <h2>Done</h2>
+      <h2 tabIndex={-1}>Done</h2>
       <p>
         {landed.length} of {send.sent.length} transactions confirmed
         {change !== null && (
@@ -910,7 +1062,20 @@ function Receipt({ send, prep, onRetry, onAgain }: { send: SendState; prep: Prep
           </tbody>
         </table>
       </details>
-      <button onClick={onAgain}>Prepare again</button>
+      <SessionTally session={session} />
+      {connected && (
+        <p>
+          Another wallet to clean? Switch to it in Phantom and it's prepared straight away; the total above keeps
+          counting.
+        </p>
+      )}
+      <div className="actions">
+        <button onClick={onAgain}>Prepare this wallet again</button>
+        <a className="button" href="/scan">
+          Scan several wallets
+        </a>
+      </div>
+      <StatsRow stats={stats} />
     </section>
   );
 }

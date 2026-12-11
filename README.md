@@ -16,12 +16,17 @@ _Add 2–4 screenshots or GIFs here before submitting._
 
 ## What it does
 
-1. **Connect Phantom**, or look at any wallet address read-only (everything works except approving).
+The page shows one stage at a time: when a stage is done it fades out and the next rises in, with a step indicator above.
+
+1. **Connect Phantom**, or look at any wallet address read-only (everything works except approving). The autopsy starts straight away.
 2. **Prepare.** pristine reads every token account, asks CoinGecko about each token and runs an autopsy on it, with a progress bar. NFTs and 0-decimal collectibles are counted and left alone: pristine covers fungible tokens only.
-3. **Choose.** Rug removal takes only the tokens the autopsy finds dead. A three-position dial sets how sure it has to be: **Definitely dead**, **Probably dead** or **Maybe dead**. Each position shows how many tokens it selects and the deposits they hold.
-4. **Review.** A dropdown lists only the selected tokens, each with its verdict, the evidence behind it, CoinGecko's value and what Jupiter will actually pay for it. Untick anything you want to keep. Prices load in the background while you read. A second list shows every token that wasn't selected and why. Empty token accounts are closed for their deposits too.
-5. **Confirm.** pristine plans and simulates every transaction, then shows what will be sold, burned and closed, how many approvals Phantom will ask for, roughly how long it takes and how much SOL comes back.
-6. **Clean up.** Approve in Phantom; a progress bar follows each transaction to confirmation, and a receipt lists every token with its Solscan link and your balance change. Anything that didn't go through can be retried.
+3. **Choose and review**, one stage. Rug removal takes only the tokens the autopsy finds dead. A three-position dial sets how sure it has to be: **Definitely dead**, **Probably dead** or **Maybe dead**. Each position shows how many tokens it selects, and an "i" beside it gives the exact thresholds. Below the dial, a dropdown lists only the selected tokens, each with its verdict, the evidence behind it, CoinGecko's value and what Jupiter will actually pay for it. Untick anything you want to keep. Prices load in the background while you read. A second list shows every token that wasn't selected and why. Empty token accounts are closed for their deposits too.
+4. **Confirm.** pristine plans and simulates every transaction, then shows what will be sold, burned and closed, how many approvals Phantom will ask for, roughly how long it takes and how much SOL comes back.
+5. **Clean up.** Approve in Phantom; a progress bar follows each transaction to confirmation, and a receipt lists every token with its Solscan link and your balance change. Anything that didn't go through can be retried.
+
+**Several wallets.** `/scan` scans up to ten wallets at once, with a row and a total for each figure of the shareable scan below. To clean them, connect the first; when it's done, switch account in Phantom and the next is prepared straight away, with a running total for the visit.
+
+**The counter.** The first page shows wallets cleaned, SOL taken back and the average per wallet. When a cleanup confirms, the browser sends its transaction signatures to the Worker, which fetches each one from the chain and counts it only if it is a successful transaction signed by one wallet, uses only the programs pristine builds with, closes at least one token account back into that wallet, and was made in the last hour (or during the first days, before the counter existed). The totals live in one SQLite-backed Durable Object; only the totals are ever served.
 
 ## The autopsy
 
@@ -71,7 +76,7 @@ The Worker also allowlists the holders chart, top holders, trades, liquidity eve
 
 ## How Solana is used
 
-- **Reads:** `getTokenAccountsByOwner` (SPL Token and Token-2022) for the account list, balances, deposits and frozen state; `getMultipleAccounts` for each mint's supply and mint authority; `simulateTransaction` to plan and check every transaction.
+- **Reads:** `getTokenAccountsByOwner` (SPL Token and Token-2022) for the account list, balances, deposits and frozen state; `getMultipleAccounts` for each mint's supply and mint authority; `simulateTransaction` to plan and check every transaction; `getTransaction`, in the Worker only, to check a cleanup before the counter counts it.
 - **Transactions:** v0 transactions built in the browser, never on a server. Sales use Jupiter's `/swap/v2/build` instructions with SOL as the output. Burns and closes use the SPL Token and Token-2022 programs; Token-2022 accounts holding withheld transfer fees get a permissionless `HarvestWithheldTokensToMint` before closing. Compute and loaded-data limits are set from simulation. Signed transactions are submitted through our RPC proxy with preflight checks.
 - **Programs:** only Compute Budget, SPL Token, Token-2022, Associated Token Account (Jupiter's wrapped-SOL setup) and Jupiter. No approve, delegate or set-authority instructions, no transfers to other addresses, and every close refunds to the user's own wallet.
 

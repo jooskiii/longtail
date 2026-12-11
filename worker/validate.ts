@@ -6,7 +6,8 @@ const INDEX = new Map([...ALPHABET].map((c, i) => [c, i] as const));
 
 /** Decode a base58 string. Returns null for anything that is not valid base58. */
 export function base58Decode(input: string): Uint8Array | null {
-  if (input.length === 0 || input.length > 64) return null;
+  // 88 characters is the longest a 64-byte transaction signature can be.
+  if (input.length === 0 || input.length > 88) return null;
   const bytes: number[] = [];
   for (const ch of input) {
     const value = INDEX.get(ch);
@@ -34,6 +35,13 @@ export function isPubkey(value: string | null | undefined): value is string {
   if (!value) return false;
   const decoded = base58Decode(value);
   return decoded !== null && decoded.length === 32;
+}
+
+/** True when the string is a transaction signature: 64 bytes in base58. */
+export function isSignature(value: string | null | undefined): value is string {
+  if (!value || value.length < 64) return false;
+  const decoded = base58Decode(value);
+  return decoded !== null && decoded.length === 64;
 }
 
 /** Parse a whole number within [min, max]; returns null otherwise. */

@@ -10,7 +10,7 @@
     "deploy": "npm run build && wrangler deploy",
     "cf-typegen": "wrangler types",
     "check": "npm test && tsc -b && vite build && wrangler deploy --dry-run",
-    "test": "node --experimental-strip-types tests/validate.test.ts && node --experimental-strip-types tests/scope.test.ts && node --experimental-strip-types tests/classify.test.ts && node --experimental-strip-types tests/volume.test.ts && node --experimental-strip-types tests/scan.test.ts"
+    "test": "node --experimental-strip-types tests/validate.test.ts && node --experimental-strip-types tests/scope.test.ts && node --experimental-strip-types tests/classify.test.ts && node --experimental-strip-types tests/volume.test.ts && node --experimental-strip-types tests/scan.test.ts && node --experimental-strip-types tests/stats.test.ts"
   },
   "dependencies": {
     "@solana/web3.js": "^1.98.4",

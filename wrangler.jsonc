@@ -20,6 +20,9 @@
     // A fresh wallet scan costs up to ~40 upstream calls; scans served from the cache don't count.
     { "name": "SCAN_LIMITER", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
+  // The public counter (worker/stats.ts): one SQLite-backed Durable Object, free-plan friendly.
+  "durable_objects": { "bindings": [{ "name": "STATS", "class_name": "Stats" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Stats"] }],
   "observability": { "enabled": true },
   // Custom domains. The Cache API only works on these, not on workers.dev.
   // pristine.jooski.fun is the site; longtail.jooski.fun is its old address.

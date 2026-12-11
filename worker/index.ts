@@ -4,6 +4,7 @@ import { badRequest, cached, json } from "./http";
 import { buildSellToSol } from "./jupiter";
 import { rpcProxy } from "./rpc";
 import { scanApi, scanPage } from "./scanPage";
+import { recordApi, statsApi } from "./stats";
 import { intInRange, isPubkey } from "./validate";
 
 const SOLANA = "/onchain/networks/solana";
@@ -19,7 +20,11 @@ const TTL = {
   holders: 3600,
   trades: 600,
   liquidityEvents: 3600,
+  stats: 30,
 } as const;
+
+// The counter's storage: a Durable Object class has to be exported from the Worker's entry point.
+export { Stats } from "./stats";
 
 const SITE_HOST = "pristine.jooski.fun";
 const OLD_HOST = "longtail.jooski.fun";
@@ -58,7 +63,12 @@ export default {
 async function route(request: Request, url: URL, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
   if (url.pathname === "/api/health") return json({ ok: true });
   if (url.pathname === "/api/rpc") return rpcProxy(request, env);
+  // The public counter: a finished cleanup's signatures, each checked on-chain before it counts.
+  if (url.pathname === "/api/stats/record") {
+    return request.method === "POST" ? recordApi(request, env) : json({ error: "Use POST" }, 405);
+  }
   if (request.method !== "GET") return json({ error: "Use GET" }, 405);
+  if (url.pathname === "/api/stats") return cached(request, ctx, TTL.stats, () => statsApi(env));
   if (url.pathname === "/api/swap/build") return buildSellToSol(url, env);
 
   // /api/{wallet|token|pool}/{address}/{resource}

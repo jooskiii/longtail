@@ -62,6 +62,19 @@ export const THRESHOLDS = {
   unlikely: { vol30: 5_000, fadedVol30: 20_000, peakShare: 0.1 },
 } as const;
 
+const dollars = (n: number) => `$${n.toLocaleString("en-GB")}`;
+
+/** What each dial position takes, in words, built from THRESHOLDS so the two can't drift apart. */
+export const TIER_RULES: Record<Dial, string> = {
+  definitely: `Tokens with under ${dollars(THRESHOLDS.dead.vol30)} traded in the last 30 days and under ${dollars(THRESHOLDS.dead.vol24)} in the last 24 hours, across every pool CoinGecko knows, and a GeckoTerminal transaction score of 0. Tested with no false positives on our labelled wallet.`,
+  probably: `Everything in Definitely dead, plus tokens with under ${dollars(THRESHOLDS.probablyDead.vol30)} traded in 30 days and under ${dollars(THRESHOLDS.probablyDead.vol24)} in the last 24 hours. Provisional: more likely to catch a token you'd keep.`,
+  maybe: `Everything in Probably dead, plus tokens with under ${dollars(THRESHOLDS.unlikely.vol30)} traded in 30 days, or under ${dollars(THRESHOLDS.unlikely.fadedVol30)} when their daily trading is down to ${Math.round(THRESHOLDS.unlikely.peakShare * 100)}% or less of their busiest week in the last year. Their verdict reads Unlikely to recover. Provisional: the most likely to catch a token you'd keep.`,
+};
+
+/** True at every position. */
+export const TIER_ALWAYS =
+  "At every position, a token needs CoinGecko pool and volume data to be selected, and none is selected while its issuer can still mint new tokens.";
+
 /** True when the signals could still produce a Dead verdict, so the GT score is worth fetching. */
 export function needsGtScore(s: Pick<Signals, "pools" | "vol24" | "vol30">): boolean {
   return (s.pools ?? 0) > 0 && s.vol30 !== null && s.vol24 !== null && s.vol30 < THRESHOLDS.dead.vol30 && s.vol24 < THRESHOLDS.dead.vol24;

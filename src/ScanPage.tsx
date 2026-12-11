@@ -9,7 +9,7 @@ import type { ScanResult } from "./scanTypes";
 const COLOURS = ["#82daff", "#f9e471", "#86d59c", "#fbb6ec", "#efbc6b", "#f8ac9e", "#cebeef"];
 
 /** One ray per token, most valuable first: a prism wedge if it has a market, a dashed line if not. */
-function ScanFan({ rays }: { rays: Array<0 | 1> }) {
+export function ScanFan({ rays }: { rays: Array<0 | 1> }) {
   const O = { x: 40, y: 300 };
   const R = 270;
   const at = (a: number, r = R) => ({ x: O.x + r * Math.cos((a * Math.PI) / 180), y: O.y + r * Math.sin((a * Math.PI) / 180) });
@@ -156,8 +156,16 @@ export default function ScanPage({ wallet }: { wallet: string }) {
         <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="Scan another wallet address" spellCheck={false} />
         <button type="submit">Scan</button>
       </form>
+      <p className="small">
+        <a href={valid ? `/scan?wallets=${wallet}` : "/scan"}>Scan several wallets at once</a>
+      </p>
 
-      <footer className="muted">Data provided by CoinGecko · Nothing here signs or sends anything.</footer>
+      <footer className="muted">
+        Data provided by CoinGecko · Nothing here signs or sends anything · Something wrong?{" "}
+        <a href="https://x.com/jooskiii" target="_blank" rel="noopener noreferrer">
+          @jooskiii on X
+        </a>
+      </footer>
       <GuideLines />
       <SoundToggle />
     </main>

@@ -58,6 +58,160 @@ p {
   max-width: 34em;
 }
 
+/* "pristine, keep your wallet clean": the name, then the line in a smaller size on the same baseline. */
+.tagline {
+  font-size: 32px;
+  letter-spacing: -0.01em;
+}
+
+/* Where the cleanup is. The current step carries the prism band; steps to come are grey. */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.steps li {
+  counter-increment: step;
+  padding-bottom: 6px;
+  color: #6e6e6e;
+}
+
+.steps li::before {
+  content: counter(step) " ";
+}
+
+.steps li.past {
+  color: var(--ink);
+}
+
+.steps li.past::before {
+  content: "✓ ";
+}
+
+.steps li.now {
+  color: var(--ink);
+  background: var(--prism) left bottom / 100% 4px no-repeat;
+}
+
+.wallet-line {
+  margin: 10px 0 0;
+}
+
+/* A button that reads as a link, for small secondary actions such as Start over. */
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.session {
+  padding: 8px 12px;
+  border: 2px dashed var(--ink);
+}
+
+/* One stage on screen at a time: the old one fades up and out as the next rises in.
+   View transitions where the browser has them; otherwise the new stage just rises in. */
+.stage {
+  view-transition-name: stage;
+}
+
+footer {
+  view-transition-name: footer;
+}
+
+::view-transition-group(stage) {
+  animation-duration: 520ms;
+  animation-timing-function: var(--ease);
+}
+
+::view-transition-old(stage) {
+  animation: 300ms var(--ease) both stage-out;
+}
+
+::view-transition-new(stage) {
+  animation: 520ms var(--ease) 160ms both stage-in;
+}
+
+::view-transition-group(footer) {
+  animation-duration: 520ms;
+  animation-timing-function: var(--ease);
+}
+
+@keyframes stage-out {
+  to {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@supports not (view-transition-name: none) {
+  .stage {
+    animation: 520ms var(--ease) both stage-in;
+  }
+}
+
+.stage > section > h2:first-child {
+  margin-top: 28px;
+}
+
+.stage h2:focus {
+  outline: none;
+}
+
+/* The counter: three figures in one box under a prism band. src/StatsRow.tsx */
+.stats {
+  margin: 36px 0 0;
+}
+
+.stats dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding-top: 6px;
+  border: 2px solid var(--ink);
+  background: var(--prism) left top / 100% 6px no-repeat;
+}
+
+.stats dl > div {
+  padding: 12px 14px 14px;
+}
+
+.stats dl > div + div {
+  border-left: 1px dashed var(--guide);
+}
+
+.stats dt {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.stats dd {
+  margin: 8px 0 0;
+  font-size: 32px;
+  line-height: 36px;
+  letter-spacing: -0.02em;
+}
+
+.stats p {
+  margin: 8px 0 0;
+}
+
 .muted {
   color: var(--ink);
 }
@@ -110,6 +264,7 @@ button:disabled {
 
 button:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 summary:focus-visible,
 .dial label:focus-within {
   outline: 1px dashed var(--ink);
@@ -122,7 +277,8 @@ form {
   margin: 16px 0;
 }
 
-input:not([type="checkbox"]):not([type="radio"]) {
+input:not([type="checkbox"]):not([type="radio"]),
+textarea {
   flex: 1;
   min-width: 0;
   padding: 9px 12px;
@@ -133,7 +289,21 @@ input:not([type="checkbox"]):not([type="radio"]) {
   border-radius: 0;
 }
 
-input::placeholder {
+textarea {
+  resize: vertical;
+}
+
+.batch-form {
+  align-items: flex-end;
+}
+
+table.batch tfoot td {
+  border-top: 1px solid var(--ink);
+  border-bottom: 0;
+}
+
+input::placeholder,
+textarea::placeholder {
   color: var(--ink);
   opacity: 0.5;
 }
@@ -191,8 +361,36 @@ input[type="radio"] {
 }
 
 .tip:hover .tip-box,
-.tip:focus-within .tip-box {
+.tip:focus-within .tip-box,
+.tip.open .tip-box {
   display: block;
+}
+
+/* The "i" beside each dial position (src/InfoTip.tsx). */
+.tip.info {
+  display: inline-block;
+  flex: none;
+}
+
+.info-i {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-style: italic;
+  cursor: help;
+}
+
+.tip.info .tip-box {
+  width: 300px;
+}
+
+.tip-title {
+  display: block;
+  margin-bottom: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Progress: the bar fills with the prism. */
@@ -394,6 +592,23 @@ input[type="radio"] {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.pos-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.burst-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.burst-cell .burst {
+  width: 100%;
 }
 
 .pos {
@@ -682,5 +897,32 @@ footer {
   .scan-top,
   .scan-cards {
     grid-template-columns: 1fr;
+  }
+
+  .tagline {
+    display: block;
+    font-size: 26px;
+    line-height: 30px;
+  }
+
+  .stats dl {
+    grid-template-columns: 1fr;
+  }
+
+  .stats dl > div + div {
+    border-left: 0;
+    border-top: 1px dashed var(--guide);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
+  .stage {
+    animation: none;
   }
 }
