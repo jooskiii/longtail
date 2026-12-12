@@ -22,6 +22,8 @@ export interface DialScheme {
   question: string;
   /** The positions it offers, in order. */
   stops: Dial[];
+  /** Where a position sits on the fan, in degrees, when not at its usual stop. */
+  angles?: Partial<Record<Dial, number>>;
   label: Record<Dial, string>;
   /** Does this position take this token? Each position takes everything the one before it does. */
   takes: (r: DialRow, d: Dial) => boolean;
@@ -54,6 +56,8 @@ export const untaggedMeme = (r: DialRow) => !r.meme?.meme && selectedByDial(r.ve
 export const MEME_SCHEME: DialScheme = {
   question: "Which memecoins?",
   stops: ["definitely", "maybe"],
+  // Tagged memecoins sit two-thirds of the way round the fan (from -95° to -5°).
+  angles: { definitely: -95 + (2 / 3) * 90 },
   label: { definitely: "Tagged memecoins", probably: "Tagged memecoins", maybe: "All memecoins" },
   takes: (r, d) => Boolean(r.meme?.meme) || (d === "maybe" && untaggedMeme(r)),
   rules: (d) =>
@@ -97,11 +101,14 @@ function wedge(a0: number, a1: number, r = R) {
 }
 const easeInOutQuint = (t: number) => (t < 0.5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2);
 
+/** Where a position sits on the fan for a scheme. */
+const stopOf = (scheme: DialScheme, d: Dial) => scheme.angles?.[d] ?? STOP[d];
+
 /** Each ray's [start, end] angle at a position; rays the position doesn't take fold into its edge. */
-function layout(rays: DialRow[], dial: Dial, takes: DialScheme["takes"]): [number, number][] {
-  const take = rays.map((r) => takes(r, dial));
+function layout(rays: DialRow[], dial: Dial, scheme: DialScheme): [number, number][] {
+  const take = rays.map((r) => scheme.takes(r, dial));
   const n = take.filter(Boolean).length;
-  const end = STOP[dial];
+  const end = stopOf(scheme, dial);
   const step = n ? (end - START) / n : 0;
   const gap = Math.min(0.8, step * 0.18);
   let k = 0;
@@ -112,8 +119,9 @@ function layout(rays: DialRow[], dial: Dial, takes: DialScheme["takes"]): [numbe
   });
 }
 
-function nearestStop(angle: number, stops: Dial[]): Dial {
-  return stops.reduce((best, d) => (Math.abs(STOP[d] - angle) < Math.abs(STOP[best] - angle) ? d : best), stops[0]);
+function nearestStop(angle: number, scheme: DialScheme): Dial {
+  const off = (d: Dial) => Math.abs(stopOf(scheme, d) - angle);
+  return scheme.stops.reduce((best, d) => (off(d) < off(best) ? d : best), scheme.stops[0]);
 }
 
 /** Arrow keys move between positions, as in any radio group. */
@@ -175,10 +183,10 @@ export function FanDial(props: DialProps) {
   const dragging = useRef(false);
 
   useEffect(() => {
-    const target = layout(rays, dial, takes);
+    const target = layout(rays, dial, scheme);
     const from = angles.current?.length === target.length ? angles.current : target.map((): [number, number] => [START, START]);
     const hFrom = handleAngle.current;
-    const hTo = STOP[dial];
+    const hTo = stopOf(scheme, dial);
     const draw = (a: [number, number][], h: number) => {
       a.forEach(([a0, a1], i) => paths.current[i]?.setAttribute("d", a1 - a0 < 0.05 ? "" : wedge(a0, a1)));
       const p = at(R + 12, h);
@@ -216,7 +224,7 @@ export function FanDial(props: DialProps) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [rays, dial, takes]);
+  }, [rays, dial, scheme]);
 
   const angleAt = (e: PointerEvent) => {
     const m = svg.current?.getScreenCTM();
@@ -227,7 +235,7 @@ export function FanDial(props: DialProps) {
   const turnTo = (e: PointerEvent) => {
     const a = angleAt(e);
     if (a === null) return;
-    const d = nearestStop(Math.max(START, Math.min(STOP.maybe, a)), scheme.stops);
+    const d = nearestStop(Math.max(START, Math.min(STOP.maybe, a)), scheme);
     if (d !== dial) setDial(d);
   };
 
@@ -258,8 +266,8 @@ export function FanDial(props: DialProps) {
             className="track"
           />
           {scheme.stops.map((d) => {
-            const end = at(R + 26, STOP[d]);
-            const label = at(R + 36, STOP[d]);
+            const end = at(R + 26, stopOf(scheme, d));
+            const label = at(R + 36, stopOf(scheme, d));
             return (
               <g key={d}>
                 <line x1={O.x} y1={O.y} x2={f1(end.x)} y2={f1(end.y)} className="track" />
@@ -269,7 +277,7 @@ export function FanDial(props: DialProps) {
               </g>
             );
           })}
-          {taken === 0 && <path d={`${wedge(START, STOP[dial])}`} className="empty" />}
+          {taken === 0 && <path d={`${wedge(START, stopOf(scheme, dial))}`} className="empty" />}
           {rays.map((r, i) => (
             <path
               key={r.mint}
