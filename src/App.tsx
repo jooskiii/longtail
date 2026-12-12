@@ -41,6 +41,12 @@ const TIER_ORDER: Record<Verdict, number> = { dead: 0, "probably-dead": 1, "unli
 
 /** The two jobs: rug removal (dead tokens, by the dial) or dumping every memecoin. */
 type Mode = "dead" | "memes";
+/**
+ * What "Dump memecoins" takes: every token with memecoin evidence, plus every token the autopsy
+ * finds dead or dying (the dial's loosest position). Small dead memecoins often have no category
+ * or launchpad data at all; the review labels each one for what it is.
+ */
+const inMemeDump = (r: { meme: MemeEvidence | null; verdict: Verdict }) => Boolean(r.meme?.meme) || selectedByDial(r.verdict, "maybe");
 const byValue = (a: { valueUsd: number | null }, b: { valueUsd: number | null }) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1);
 
 interface Row {
@@ -238,7 +244,7 @@ export default function App() {
       !prep
         ? []
         : mode === "memes"
-          ? prep.rows.filter((r) => r.meme?.meme).sort(byValue)
+          ? prep.rows.filter(inMemeDump).sort(byValue)
           : prep.rows.filter((r) => selectedByDial(r.verdict, dial)),
     [prep, dial, mode],
   );
@@ -666,10 +672,11 @@ function ChooseAndReview(props: {
   session: SessionEntry[];
 }) {
   const { prep, dial, selected, removed, mode } = props;
-  const memes = useMemo(() => prep.rows.filter((r) => r.meme?.meme).sort(byValue), [prep.rows]);
+  const memes = useMemo(() => prep.rows.filter((r) => r.meme?.meme), [prep.rows]);
+  const dump = useMemo(() => prep.rows.filter(inMemeDump), [prep.rows]);
   const memeRays = useMemo(
-    () => [...memes.map(() => 1 as const), ...prep.rows.filter((r) => !r.meme?.meme).map(() => 0 as const)],
-    [memes, prep.rows],
+    () => [...dump.map(() => 1 as const), ...prep.rows.filter((r) => !inMemeDump(r)).map(() => 0 as const)],
+    [dump, prep.rows],
   );
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
   const countBy = useMemo(
@@ -687,7 +694,7 @@ function ChooseAndReview(props: {
   const DialView = DIAL_STYLE === "bursts" ? BurstDial : FanDial;
   const notSelected =
     mode === "memes"
-      ? prep.rows.filter((r) => !r.meme?.meme).sort(byValue)
+      ? prep.rows.filter((r) => !inMemeDump(r)).sort(byValue)
       : prep.rows
           .filter((r) => !selectedByDial(r.verdict, dial))
           .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || byValue(a, b));
@@ -724,8 +731,8 @@ function ChooseAndReview(props: {
             [
               "memes",
               "Dump memecoins",
-              "Every memecoin, dead or still trading, by CoinGecko's categories. The ones that trade are sold for SOL.",
-              `${memes.length} memecoin${memes.length === 1 ? "" : "s"}, listed at ${usd(memes.reduce((s, r) => s + (r.valueUsd ?? 0), 0))}`,
+              "Every memecoin by CoinGecko's data, plus every token the autopsy finds dead or dying. The ones that trade are sold for SOL.",
+              `${memes.length} memecoin${memes.length === 1 ? "" : "s"}${dump.length > memes.length ? ` and ${dump.length - memes.length} more dead` : ""}, listed at ${usd(dump.reduce((s, r) => s + (r.valueUsd ?? 0), 0))}`,
             ],
           ] as const
         ).map(([m, title, what, count]) => (
@@ -764,17 +771,19 @@ function ChooseAndReview(props: {
             Your memecoins{" "}
             <InfoTip label="How memecoins are found">
               <span className="tip-title">How memecoins are found</span>
-              A token CoinGecko lists as a coin counts when one of its CoinGecko categories has "meme" in the name, such as
-              Meme or Solana Meme. A token it doesn't list counts when GeckoTerminal puts it in a meme, animal or Pump.fun
-              category. Tokens with no category data are left alone.
+              A token counts when CoinGecko lists it under a category with "meme" in the name (Meme, Solana Meme…), when
+              GeckoTerminal puts it in a meme, animal or Pump.fun category, or when GeckoTerminal tracks it as a token
+              launched on a launchpad such as pump.fun. The dump also takes every token the autopsy finds dead or dying
+              (Maybe dead on the dial), since small dead memecoins often have no data left at all. Anything else is left
+              alone.
             </InfoTip>
           </h3>
           <div className="scan-top">
             <ScanFan rays={memeRays} />
             <p className="small">
-              One ray per token: colour for a memecoin, a dashed line for the rest. The memecoins that still trade are sold
-              for SOL at Jupiter's price, dead ones are burned, and every account is closed for its deposit. Check what
-              each sells for below, and untick any you want to keep.
+              One ray per token: colour for what the dump takes, a dashed line for the rest. The memecoins that still trade
+              are sold for SOL at Jupiter's price, dead ones are burned, and every account is closed for its deposit.
+              Check what each sells for below, and untick any you want to keep.
             </p>
           </div>
         </>
@@ -792,7 +801,7 @@ function ChooseAndReview(props: {
         </summary>
         {selected.length === 0 ? (
           <p className="muted">
-            {mode === "memes" ? "No memecoins found in this wallet." : "Nothing at this setting. Try a looser position on the dial."}
+            {mode === "memes" ? "No memecoins or dead tokens found in this wallet." : "Nothing at this setting. Try a looser position on the dial."}
           </p>
         ) : (
           <table className="review">
@@ -800,7 +809,7 @@ function ChooseAndReview(props: {
               <tr>
                 <th>Clear</th>
                 <th>Token</th>
-                <th>{mode === "memes" ? "Why it's a memecoin" : "Verdict and evidence"}</th>
+                <th>{mode === "memes" ? "Why it goes" : "Verdict and evidence"}</th>
                 <th>CoinGecko value</th>
                 <th>Sells for</th>
               </tr>
@@ -822,12 +831,22 @@ function ChooseAndReview(props: {
                     <div className="muted small">{shortMint(r.mint)}</div>
                   </td>
                   <td>
-                    {mode === "memes" ? (
+                    {mode === "memes" && r.meme?.meme ? (
                       <>
                         <span className="badge meme">Memecoin</span>
                         <ul className="evidence">
-                          <li>{r.meme?.because}</li>
+                          <li>{r.meme.because}</li>
                           <li>Autopsy: {VERDICT_LABEL[r.verdict]}</li>
+                        </ul>
+                      </>
+                    ) : mode === "memes" ? (
+                      <>
+                        <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
+                        <ul className="evidence">
+                          <li>No memecoin data, but the autopsy finds it dead or dying:</li>
+                          {r.reasons.map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
                         </ul>
                       </>
                     ) : (
@@ -867,7 +886,7 @@ function ChooseAndReview(props: {
 
       <details>
         <summary>
-          {mode === "memes" ? "Not memecoins" : "Not selected at this setting"} ({notSelected.length + prep.frozen.length}): why
+          {mode === "memes" ? "Kept: not memecoins, and still trading" : "Not selected at this setting"} ({notSelected.length + prep.frozen.length}): why
         </summary>
         <table className="review">
           <thead>
@@ -894,7 +913,7 @@ function ChooseAndReview(props: {
                 <td>
                   <ul className="evidence">
                     {(mode === "memes"
-                      ? [r.meme?.because ?? "CoinGecko has no category data for it, so it's left alone"]
+                      ? [r.meme?.because ?? "CoinGecko has no category or launchpad data for it", `Autopsy: ${VERDICT_LABEL[r.verdict]}`]
                       : r.verdict === "not-classified"
                         ? r.reasons
                         : [`Only selected further along the dial`, ...r.reasons]

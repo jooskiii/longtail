@@ -5,7 +5,7 @@
 // cached category lookups, and no per-token history. The full autopsy (dead
 // verdicts from trading history, src/classify.ts) stays on the main page.
 import type { AppEnv } from "./env";
-import { isMemeCategory, MEME_GT_CATEGORIES } from "../src/memes";
+import { fromTokenInfo, isMemeCategory } from "../src/memes";
 import { saleEstimate } from "../src/scanText";
 import type { ScanResult } from "../src/scanTypes";
 
@@ -138,12 +138,12 @@ async function coinIsMeme(env: AppEnv, id: string): Promise<boolean> {
   return (coin.categories ?? []).some(isMemeCategory);
 }
 
-/** GeckoTerminal's categories for an unlisted token. */
+/** GeckoTerminal's view of an unlisted token: its categories, or whether it's a launchpad token. */
 async function tokenIsMeme(env: AppEnv, mint: string): Promise<boolean> {
   const info = (await cg(env, `/onchain/networks/solana/tokens/${mint}/info`, {}, 86_400)) as {
-    data?: { attributes?: { gt_category_ids?: unknown[] } };
+    data?: { attributes?: Record<string, unknown> };
   };
-  return (info.data?.attributes?.gt_category_ids ?? []).some((c) => typeof c === "string" && MEME_GT_CATEGORIES.has(c));
+  return fromTokenInfo(info.data?.attributes)?.meme ?? false;
 }
 
 export async function scanWallet(env: AppEnv, owner: string): Promise<ScanResult> {

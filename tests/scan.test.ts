@@ -1,5 +1,5 @@
 import { saleEstimate, scanSummary, solText, usdText } from "../src/scanText.ts";
-import { fromCoinCategories, fromGtCategories } from "../src/memes.ts";
+import { fromCoinCategories, fromGtCategories, fromTokenInfo } from "../src/memes.ts";
 
 let fail = 0;
 const check = (name: string, ok: boolean, got: unknown) => {
@@ -32,6 +32,11 @@ check("listed, not meme", !fromCoinCategories(["Stablecoins", "Solana Ecosystem"
 check("unlisted pump.fun", fromGtCategories(["pump-fun"], ["Pump.fun"]).meme, null);
 check("unlisted, not meme", !fromGtCategories(["defi"], ["DeFi"]).meme, null);
 check("junk category values ignored", !fromCoinCategories([null, 3, { meme: 1 }]).meme, null);
+const curve = fromTokenInfo({ gt_category_ids: [], launchpad_details: { completed: false, graduation_percentage: 0.02 } });
+check("launchpad token on its curve", curve?.meme === true && curve.because.includes("0.02% of the way"), curve);
+check("graduated launchpad token", fromTokenInfo({ launchpad_details: { completed: true } })?.because.includes("graduated") === true, null);
+check("no categories, no launchpad: not a meme", fromTokenInfo({ gt_category_ids: ["defi"] })?.meme === false, null);
+check("nothing known: no evidence", fromTokenInfo({}) === null && fromTokenInfo(null) === null, null);
 
 if (fail) {
   console.error(`scan: ${fail} failed`);

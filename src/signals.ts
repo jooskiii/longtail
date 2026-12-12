@@ -2,7 +2,7 @@
 // routes (/api/token/{mint}/pools, /ohlcv, /info). The GeckoTerminal score is
 // only fetched when it could decide a Dead verdict.
 import { needsGtScore, type Signals } from "./classify";
-import { fromCoinCategories, fromGtCategories, type MemeEvidence } from "./memes";
+import { fromCoinCategories, fromTokenInfo, type MemeEvidence } from "./memes";
 import { mapLimit, sleep } from "./util";
 import { needsOlderPage, volumeStats } from "./volume";
 
@@ -108,19 +108,18 @@ export async function fetchMemes(
     }
     return byCoin.get(id)!;
   };
+  const tokenInfo = async (mint: string) => {
+    const { body } = await get(`/api/token/${mint}/info`);
+    return fromTokenInfo((body as { data?: { attributes?: Record<string, unknown> } } | null)?.data?.attributes);
+  };
   const out = new Map<string, MemeEvidence | null>();
   await mapLimit(mints, concurrency, async (mint) => {
+    // A listed coin's CoinGecko categories first; if they don't say meme, GeckoTerminal's view of the token.
     const id = coinIds.get(mint);
-    if (id) {
-      out.set(mint, await coin(id));
-      return;
-    }
-    const { body } = await get(`/api/token/${mint}/info`);
-    const a = (body as { data?: { attributes?: { gt_category_ids?: unknown; categories?: unknown } } } | null)?.data?.attributes;
-    out.set(
-      mint,
-      Array.isArray(a?.gt_category_ids) ? fromGtCategories(a.gt_category_ids, Array.isArray(a.categories) ? a.categories : []) : null,
-    );
+    const listed = id ? await coin(id) : null;
+    if (listed?.meme) return void out.set(mint, listed);
+    const token = await tokenInfo(mint);
+    out.set(mint, token?.meme ? token : (listed ?? token));
   });
   return out;
 }
