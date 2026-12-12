@@ -707,7 +707,7 @@ function ChooseAndReview(props: {
       ? prep.rows.filter((r) => !inMemeDump(r, props.memeDial)).sort(byValue)
       : prep.rows
           .filter((r) => !selectedByDial(r.verdict, dial))
-          .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || byValue(a, b));
+          .sort((a, b) => byValue(a, b) || TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict]);
   const pick = (m: Mode) => !props.disabled && props.setMode(m);
   const arrows = (e: React.KeyboardEvent) => {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
@@ -915,6 +915,7 @@ function ChooseAndReview(props: {
               <th>Token</th>
               <th>Verdict</th>
               <th>Why it isn't selected</th>
+              <th>CoinGecko value</th>
             </tr>
           </thead>
           <tbody>
@@ -943,6 +944,7 @@ function ChooseAndReview(props: {
                     ))}
                   </ul>
                 </td>
+                <td>{usd(r.valueUsd)}</td>
               </tr>
             ))}
             {prep.frozen.map((r) => (
@@ -953,6 +955,7 @@ function ChooseAndReview(props: {
                 </td>
                 <td>Frozen</td>
                 <td className="muted">Frozen by its issuer, so it can't be sold, burned or closed.</td>
+                <td>{usd(r.valueUsd)}</td>
               </tr>
             ))}
           </tbody>
