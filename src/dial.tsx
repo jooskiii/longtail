@@ -1,9 +1,10 @@
-// The "How sure should we be?" dial, in two styles: a prism fan with one ray
-// per token (the main site), and three small bursts as three buttons (/bursts).
-// Rays are drawn from CoinGecko verdicts already in hand; token names are
-// untrusted metadata and only ever rendered as text (rule 3).
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { DIAL_LABEL, selectedByDial, TIER_ALWAYS, TIER_RULES, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
+// The dial, in two styles: a prism fan with one ray per token (the main site), and
+// three small bursts as three buttons (/bursts). It serves both jobs through a scheme:
+// rug removal asks "How sure should we be?" (DEAD_SCHEME); dumping memecoins asks
+// "What else should go?" (MEME_SCHEME). Rays are drawn from CoinGecko data already in
+// hand; token names are untrusted metadata and only ever rendered as text (rule 3).
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { DIAL_LABEL, selectedByDial, THRESHOLDS, TIER_ALWAYS, TIER_RULES, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
 import { InfoTip } from "./InfoTip";
 import { ping } from "./sound";
 
@@ -12,7 +13,49 @@ export interface DialRow {
   label: string;
   verdict: Verdict;
   reasons: string[];
+  /** Memecoin evidence (src/memes.ts), for the memecoin dump's dial. */
+  meme?: { meme: boolean; because: string } | null;
 }
+
+/** What the dial's three positions mean for one job. */
+export interface DialScheme {
+  question: string;
+  label: Record<Dial, string>;
+  /** Does this position take this token? Each position takes everything the one before it does. */
+  takes: (r: DialRow, d: Dial) => boolean;
+  /** The rules behind a position, for its "i". */
+  rules: (d: Dial) => ReactNode;
+  /** What a ray's hover label says about its token. */
+  describe: (r: DialRow) => { tag: string; why?: string };
+  empty: string;
+}
+
+const dollars = (n: number) => `$${n.toLocaleString("en-GB")}`;
+
+export const DEAD_SCHEME: DialScheme = {
+  question: "How sure should we be?",
+  label: DIAL_LABEL,
+  takes: (r, d) => selectedByDial(r.verdict, d),
+  rules: (d) => `${TIER_RULES[d]} ${TIER_ALWAYS}`,
+  describe: (r) => ({ tag: VERDICT_LABEL[r.verdict], why: r.reasons[0] }),
+  empty: "Nothing is dead enough at this setting. Turn the dial to let more in.",
+};
+
+/** The memecoin dump: memecoins always go; the dial adds the dead tokens, then the dying ones. */
+export const MEME_SCHEME: DialScheme = {
+  question: "What else should go?",
+  label: { definitely: "Just memecoins", probably: "+ dead tokens", maybe: "+ dying tokens" },
+  takes: (r, d) =>
+    Boolean(r.meme?.meme) || (d === "probably" && selectedByDial(r.verdict, "probably")) || (d === "maybe" && selectedByDial(r.verdict, "maybe")),
+  rules: (d) =>
+    d === "definitely"
+      ? "Only tokens with memecoin evidence from CoinGecko: a category with \"meme\" in the name, GeckoTerminal's meme, animal or Pump.fun categories, or a token GeckoTerminal tracks as launched on a launchpad such as pump.fun. The ones still trading are sold for SOL."
+      : d === "probably"
+        ? `The memecoins, plus every token the autopsy finds Dead or Probably dead, memecoin data or not: under ${dollars(THRESHOLDS.probablyDead.vol30)} traded in 30 days and under ${dollars(THRESHOLDS.probablyDead.vol24)} in the last 24 hours.`
+        : `All of that, plus tokens the autopsy finds unlikely to recover: under ${dollars(THRESHOLDS.unlikely.vol30)} traded in 30 days, or under ${dollars(THRESHOLDS.unlikely.fadedVol30)} and down to ${Math.round(THRESHOLDS.unlikely.peakShare * 100)}% or less of their busiest week in the last year. Small dead memecoins often have no data but their trading. Provisional: the most likely to catch a token you'd keep.`,
+  describe: (r) => (r.meme?.meme ? { tag: "Memecoin", why: r.meme.because } : { tag: VERDICT_LABEL[r.verdict], why: r.reasons[0] }),
+  empty: "No memecoins here. Turn the dial to take the dead tokens too.",
+};
 
 interface DialProps {
   /** Every token that the loosest position would take, in review order. */
@@ -22,6 +65,7 @@ interface DialProps {
   counts: Record<Dial, number>;
   removed: Set<string>;
   disabled: boolean;
+  scheme?: DialScheme;
 }
 
 const DIALS: Dial[] = ["definitely", "probably", "maybe"];
@@ -48,8 +92,8 @@ function wedge(a0: number, a1: number, r = R) {
 const easeInOutQuint = (t: number) => (t < 0.5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2);
 
 /** Each ray's [start, end] angle at a position; rays the position doesn't take fold into its edge. */
-function layout(rays: DialRow[], dial: Dial): [number, number][] {
-  const take = rays.map((r) => selectedByDial(r.verdict, dial));
+function layout(rays: DialRow[], dial: Dial, takes: DialScheme["takes"]): [number, number][] {
+  const take = rays.map((r) => takes(r, dial));
   const n = take.filter(Boolean).length;
   const end = STOP[dial];
   const step = n ? (end - START) / n : 0;
@@ -77,18 +121,18 @@ function arrowKeys(e: KeyboardEvent, dial: Dial, setDial: (d: Dial) => void) {
 }
 
 /** The rules behind one position, on an "i" beside it. */
-function TierInfo({ d }: { d: Dial }) {
+function TierInfo({ d, scheme }: { d: Dial; scheme: DialScheme }) {
   return (
-    <InfoTip label={`What ${DIAL_LABEL[d]} means`}>
-      <span className="tip-title">{DIAL_LABEL[d]}</span>
-      {TIER_RULES[d]} {TIER_ALWAYS}
+    <InfoTip label={`What ${scheme.label[d]} means`}>
+      <span className="tip-title">{scheme.label[d]}</span>
+      {scheme.rules(d)}
     </InfoTip>
   );
 }
 
-function Positions({ dial, setDial, counts, disabled }: Omit<DialProps, "rays" | "removed">) {
+function Positions({ dial, setDial, counts, disabled, scheme = DEAD_SCHEME }: Omit<DialProps, "rays" | "removed">) {
   return (
-    <div className="positions" role="radiogroup" aria-label="How sure should we be?">
+    <div className="positions" role="radiogroup" aria-label={scheme.question}>
       {DIALS.map((d) => (
         <div key={d} className="pos-row">
           <button
@@ -101,10 +145,10 @@ function Positions({ dial, setDial, counts, disabled }: Omit<DialProps, "rays" |
             onClick={() => setDial(d)}
             onKeyDown={(e) => arrowKeys(e, dial, setDial)}
           >
-            <span>{DIAL_LABEL[d]}</span>
+            <span>{scheme.label[d]}</span>
             <span>{counts[d]}</span>
           </button>
-          <TierInfo d={d} />
+          <TierInfo d={d} scheme={scheme} />
         </div>
       ))}
     </div>
@@ -113,7 +157,8 @@ function Positions({ dial, setDial, counts, disabled }: Omit<DialProps, "rays" |
 
 /** One ray per token: turning the dial opens the fan and new rays join at its edge. */
 export function FanDial(props: DialProps) {
-  const { rays, dial, setDial, removed, disabled } = props;
+  const { rays, dial, setDial, removed, disabled, scheme = DEAD_SCHEME } = props;
+  const takes = scheme.takes;
   const paths = useRef<(SVGPathElement | null)[]>([]);
   const handle = useRef<SVGCircleElement | null>(null);
   const svg = useRef<SVGSVGElement | null>(null);
@@ -124,7 +169,7 @@ export function FanDial(props: DialProps) {
   const dragging = useRef(false);
 
   useEffect(() => {
-    const target = layout(rays, dial);
+    const target = layout(rays, dial, takes);
     const from = angles.current?.length === target.length ? angles.current : target.map((): [number, number] => [START, START]);
     const hFrom = handleAngle.current;
     const hTo = STOP[dial];
@@ -138,8 +183,8 @@ export function FanDial(props: DialProps) {
     };
     // A sound for the turn: a quick run up through the new rays' notes, or two falling notes when it closes.
     if (shown.current && shown.current !== dial) {
-      const before = rays.filter((r) => selectedByDial(r.verdict, shown.current!)).length;
-      const after = rays.filter((r) => selectedByDial(r.verdict, dial)).length;
+      const before = rays.filter((r) => takes(r, shown.current!)).length;
+      const after = rays.filter((r) => takes(r, dial)).length;
       if (after > before) {
         const fresh = Math.min(after - before, 10);
         for (let k = 0; k < fresh; k++) setTimeout(() => ping(colourOf(before + k), 0.09, 0.12), k * 45);
@@ -165,7 +210,7 @@ export function FanDial(props: DialProps) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [rays, dial]);
+  }, [rays, dial, takes]);
 
   const angleAt = (e: PointerEvent) => {
     const m = svg.current?.getScreenCTM();
@@ -180,7 +225,7 @@ export function FanDial(props: DialProps) {
     if (d !== dial) setDial(d);
   };
 
-  const taken = rays.filter((r) => selectedByDial(r.verdict, dial)).length;
+  const taken = rays.filter((r) => takes(r, dial)).length;
   const hovered = hover !== null && angles.current ? angles.current[hover] : null;
   const tip = hovered ? at(R * 0.78, (hovered[0] + hovered[1]) / 2) : null;
   const row = hover !== null ? rays[hover] : null;
@@ -213,7 +258,7 @@ export function FanDial(props: DialProps) {
               <g key={d}>
                 <line x1={O.x} y1={O.y} x2={f1(end.x)} y2={f1(end.y)} className="track" />
                 <text x={f1(label.x)} y={f1(label.y)} dx={d === "maybe" ? 2 : -10} dy={d === "maybe" ? 4 : -4} className="stop">
-                  {DIAL_LABEL[d]}
+                  {scheme.label[d]}
                 </text>
               </g>
             );
@@ -240,9 +285,9 @@ export function FanDial(props: DialProps) {
         {row && tip && (
           <div className="ray-label" style={{ left: `${(tip.x / W) * 100}%`, top: `${(tip.y / H) * 100}%` }}>
             <div>
-              {row.label} · {VERDICT_LABEL[row.verdict]}
+              {row.label} · {scheme.describe(row).tag}
             </div>
-            {row.reasons[0] && <div className="small">{row.reasons[0]}</div>}
+            {scheme.describe(row).why && <div className="small">{scheme.describe(row).why}</div>}
             {removed.has(row.mint) && <div className="small">Unticked: it stays in your wallet.</div>}
           </div>
         )}
@@ -250,9 +295,7 @@ export function FanDial(props: DialProps) {
       <div>
         <Positions {...props} />
         <p className="small">
-          {taken === 0
-            ? "Nothing is dead enough at this setting. Turn the dial to let more in."
-            : `One ray per token: ${taken} at this setting. Point at a ray to see which token it is.`}
+          {taken === 0 ? scheme.empty : `One ray per token: ${taken} at this setting. Point at a ray to see which token it is.`}
         </p>
       </div>
     </div>
@@ -261,7 +304,7 @@ export function FanDial(props: DialProps) {
 
 /** Three buttons, each with its own small burst: the number of rays is the number of tokens it takes. */
 export function BurstDial(props: DialProps) {
-  const { rays, dial, setDial, counts, disabled } = props;
+  const { rays, dial, setDial, counts, disabled, scheme = DEAD_SCHEME } = props;
   const bursts = useMemo(
     () =>
       DIALS.map((d) => {
@@ -274,7 +317,7 @@ export function BurstDial(props: DialProps) {
   );
   void rays;
   return (
-    <div className="bursts" role="radiogroup" aria-label="How sure should we be?">
+    <div className="bursts" role="radiogroup" aria-label={scheme.question}>
       {DIALS.map((d, i) => (
         <div key={d} className="burst-cell">
         <button
@@ -296,11 +339,11 @@ export function BurstDial(props: DialProps) {
             <circle cx={O.x} cy={O.y} r="12" className="hub" />
           </svg>
           <span className="burst-label">
-            <span>{DIAL_LABEL[d]}</span>
+            <span>{scheme.label[d]}</span>
             <span>{counts[d]}</span>
           </span>
         </button>
-        <TierInfo d={d} />
+        <TierInfo d={d} scheme={scheme} />
         </div>
       ))}
     </div>

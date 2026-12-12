@@ -11,7 +11,6 @@ import { classify, DIAL_LABEL, selectedByDial, VERDICT_LABEL, type Dial, type Ve
 import { fetchMemes, fetchSignals } from "./signals";
 import type { MemeEvidence } from "./memes";
 import { InfoTip } from "./InfoTip";
-import { ScanFan } from "./ScanPage";
 import { RouteQueue } from "./routeQueue";
 import { splitByScope } from "./scope";
 import {
@@ -28,7 +27,7 @@ import { confirmAll, sendSigned } from "./tx/send";
 import { sleep } from "./util";
 import { phantom } from "./wallet";
 import { GuideLines, SoundToggle } from "./GuideLines";
-import { BurstDial, FanDial } from "./dial";
+import { BurstDial, DEAD_SCHEME, FanDial, MEME_SCHEME } from "./dial";
 import { fetchStats, recordCleanup, type StatsSummary } from "./stats";
 import { StatsRow } from "./StatsRow";
 
@@ -42,11 +41,11 @@ const TIER_ORDER: Record<Verdict, number> = { dead: 0, "probably-dead": 1, "unli
 /** The two jobs: rug removal (dead tokens, by the dial) or dumping every memecoin. */
 type Mode = "dead" | "memes";
 /**
- * What "Dump memecoins" takes: every token with memecoin evidence, plus every token the autopsy
- * finds dead or dying (the dial's loosest position). Small dead memecoins often have no category
- * or launchpad data at all; the review labels each one for what it is.
+ * What "Dump memecoins" takes at a dial position: every token with memecoin evidence, then the
+ * tokens the autopsy finds dead, then the dying ones (MEME_SCHEME in src/dial.tsx). Small dead
+ * memecoins often have no category or launchpad data at all; the review labels each one for what it is.
  */
-const inMemeDump = (r: { meme: MemeEvidence | null; verdict: Verdict }) => Boolean(r.meme?.meme) || selectedByDial(r.verdict, "maybe");
+const inMemeDump = (r: Row, d: Dial) => MEME_SCHEME.takes(r, d);
 const byValue = (a: { valueUsd: number | null }, b: { valueUsd: number | null }) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1);
 
 interface Row {
@@ -195,6 +194,8 @@ export default function App() {
   const [watchInput, setWatchInput] = useState("");
   const [prep, setPrep] = useState<Prepared | null>(null);
   const [dial, setDial] = useState<Dial>("definitely");
+  /** The memecoin dump's own dial; it starts at its loosest, taking the dying tokens too. */
+  const [memeDial, setMemeDial] = useState<Dial>("maybe");
   const [mode, setMode] = useState<Mode>(() => (new URLSearchParams(location.search).get("mode") === "memes" ? "memes" : "dead"));
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [closeEmpties, setCloseEmpties] = useState(true);
@@ -244,9 +245,9 @@ export default function App() {
       !prep
         ? []
         : mode === "memes"
-          ? prep.rows.filter(inMemeDump).sort(byValue)
+          ? prep.rows.filter((r) => inMemeDump(r, memeDial)).sort(byValue)
           : prep.rows.filter((r) => selectedByDial(r.verdict, dial)),
-    [prep, dial, mode],
+    [prep, dial, memeDial, mode],
   );
   const included = useMemo(() => selected.filter((r) => !removed.has(r.mint)), [selected, removed]);
 
@@ -589,6 +590,8 @@ export default function App() {
             setDial={setDial}
             mode={mode}
             setMode={setMode}
+            memeDial={memeDial}
+            setMemeDial={setMemeDial}
             selected={selected}
             removed={removed}
             setRemoved={setRemoved}
@@ -659,6 +662,8 @@ function ChooseAndReview(props: {
   setDial: (d: Dial) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
+  memeDial: Dial;
+  setMemeDial: (d: Dial) => void;
   selected: Row[];
   removed: Set<string>;
   setRemoved: (s: Set<string>) => void;
@@ -673,10 +678,24 @@ function ChooseAndReview(props: {
 }) {
   const { prep, dial, selected, removed, mode } = props;
   const memes = useMemo(() => prep.rows.filter((r) => r.meme?.meme), [prep.rows]);
-  const dump = useMemo(() => prep.rows.filter(inMemeDump), [prep.rows]);
+  const dump = useMemo(() => prep.rows.filter((r) => inMemeDump(r, props.memeDial)), [prep.rows, props.memeDial]);
+  // The memecoin dial's rays: memecoins first, most valuable first, then the dead, then the dying.
   const memeRays = useMemo(
-    () => [...dump.map(() => 1 as const), ...prep.rows.filter((r) => !inMemeDump(r)).map(() => 0 as const)],
-    [dump, prep.rows],
+    () => [
+      ...memes.slice().sort(byValue),
+      ...prep.rows
+        .filter((r) => !r.meme?.meme && selectedByDial(r.verdict, "maybe"))
+        .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || byValue(a, b)),
+    ],
+    [memes, prep.rows],
+  );
+  const memeCounts = useMemo(
+    () => ({
+      definitely: memeRays.filter((r) => inMemeDump(r, "definitely")).length,
+      probably: memeRays.filter((r) => inMemeDump(r, "probably")).length,
+      maybe: memeRays.length,
+    }),
+    [memeRays],
   );
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
   const countBy = useMemo(
@@ -694,7 +713,7 @@ function ChooseAndReview(props: {
   const DialView = DIAL_STYLE === "bursts" ? BurstDial : FanDial;
   const notSelected =
     mode === "memes"
-      ? prep.rows.filter((r) => !inMemeDump(r)).sort(byValue)
+      ? prep.rows.filter((r) => !inMemeDump(r, props.memeDial)).sort(byValue)
       : prep.rows
           .filter((r) => !selectedByDial(r.verdict, dial))
           .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || byValue(a, b));
@@ -731,7 +750,7 @@ function ChooseAndReview(props: {
             [
               "memes",
               "Dump memecoins",
-              "Every memecoin by CoinGecko's data, plus every token the autopsy finds dead or dying. The ones that trade are sold for SOL.",
+              "Every memecoin by CoinGecko's data, and, with the dial, the tokens the autopsy finds dead or dying. The ones that trade are sold for SOL.",
               `${memes.length} memecoin${memes.length === 1 ? "" : "s"}${dump.length > memes.length ? ` and ${dump.length - memes.length} more dead` : ""}, listed at ${usd(dump.reduce((s, r) => s + (r.valueUsd ?? 0), 0))}`,
             ],
           ] as const
@@ -758,7 +777,15 @@ function ChooseAndReview(props: {
       {mode === "dead" ? (
         <>
           <h3 className="dial-q">How sure should we be?</h3>
-          <DialView rays={rays} dial={dial} setDial={props.setDial} counts={countBy} removed={removed} disabled={props.disabled} />
+          <DialView
+            rays={rays}
+            dial={dial}
+            setDial={props.setDial}
+            counts={countBy}
+            removed={removed}
+            disabled={props.disabled}
+            scheme={DEAD_SCHEME}
+          />
           <p className="muted">
             {dial === "definitely"
               ? "Only tokens with no real trading left. Tested with no false positives on our labelled wallet."
@@ -768,24 +795,28 @@ function ChooseAndReview(props: {
       ) : (
         <>
           <h3 className="dial-q">
-            Your memecoins{" "}
+            What else should go?{" "}
             <InfoTip label="How memecoins are found">
               <span className="tip-title">How memecoins are found</span>
               A token counts when CoinGecko lists it under a category with "meme" in the name (Meme, Solana Meme…), when
               GeckoTerminal puts it in a meme, animal or Pump.fun category, or when GeckoTerminal tracks it as a token
-              launched on a launchpad such as pump.fun. The dump also takes every token the autopsy finds dead or dying
-              (Maybe dead on the dial), since small dead memecoins often have no data left at all. Anything else is left
-              alone.
+              launched on a launchpad such as pump.fun. The dial adds the tokens the autopsy finds dead, then the dying
+              ones, since small dead memecoins often have no data left at all. Anything else is left alone.
             </InfoTip>
           </h3>
-          <div className="scan-top">
-            <ScanFan rays={memeRays} />
-            <p className="small">
-              One ray per token: colour for what the dump takes, a dashed line for the rest. The memecoins that still trade
-              are sold for SOL at Jupiter's price, dead ones are burned, and every account is closed for its deposit.
-              Check what each sells for below, and untick any you want to keep.
-            </p>
-          </div>
+          <DialView
+            rays={memeRays}
+            dial={props.memeDial}
+            setDial={props.setMemeDial}
+            counts={memeCounts}
+            removed={removed}
+            disabled={props.disabled}
+            scheme={MEME_SCHEME}
+          />
+          <p className="muted">
+            The memecoins that still trade are sold for SOL at Jupiter's price, dead ones are burned, and every account is
+            closed for its deposit. Check what each sells for in the review, and untick any you want to keep.
+          </p>
         </>
       )}
       <p>
