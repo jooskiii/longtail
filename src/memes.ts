@@ -7,8 +7,9 @@
 // - GeckoTerminal puts it in a meme, animal or Pump.fun category;
 // - GeckoTerminal tracks it as a launchpad token (pump.fun and the like), which most
 //   small memecoins are and which often have no category at all.
-// No data means "not a memecoin": only positive evidence counts. "Dump memecoins" also
-// takes the tokens the autopsy finds dead (src/App.tsx), labelled as dead, not as memes.
+// These are the "tagged" memecoins. Small memecoins often never get any of these, so the
+// dump's "All memecoins" position also counts untagged tokens whose trading has died or is
+// dying, by the autopsy (MEME_SCHEME in src/dial.tsx). No data at all means left alone.
 // Pure; the lookups are in src/signals.ts.
 /** GeckoTerminal category ids that mark a token as a memecoin. */
 export const MEME_GT_CATEGORIES = new Set(["meme", "memes", "dog", "cat", "frog", "animal", "with-something", "pepe", "pump-fun"]);

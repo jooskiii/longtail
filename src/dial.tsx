@@ -17,9 +17,11 @@ export interface DialRow {
   meme?: { meme: boolean; because: string } | null;
 }
 
-/** What the dial's three positions mean for one job. */
+/** What the dial's positions mean for one job. */
 export interface DialScheme {
   question: string;
+  /** The positions it offers, in order. */
+  stops: Dial[];
   label: Record<Dial, string>;
   /** Does this position take this token? Each position takes everything the one before it does. */
   takes: (r: DialRow, d: Dial) => boolean;
@@ -34,6 +36,7 @@ const dollars = (n: number) => `$${n.toLocaleString("en-GB")}`;
 
 export const DEAD_SCHEME: DialScheme = {
   question: "How sure should we be?",
+  stops: ["definitely", "probably", "maybe"],
   label: DIAL_LABEL,
   takes: (r, d) => selectedByDial(r.verdict, d),
   rules: (d) => `${TIER_RULES[d]} ${TIER_ALWAYS}`,
@@ -41,20 +44,24 @@ export const DEAD_SCHEME: DialScheme = {
   empty: "Nothing is dead enough at this setting. Turn the dial to let more in.",
 };
 
-/** The memecoin dump: memecoins always go; the dial adds the dead tokens, then the dying ones. */
+/** Is this an untagged memecoin: no memecoin data, but the autopsy finds it dead or dying? */
+export const untaggedMeme = (r: DialRow) => !r.meme?.meme && selectedByDial(r.verdict, "maybe");
+
+/**
+ * The memecoin dump. Small memecoins often never get a category or launchpad record, so the
+ * dial's second position also takes untagged tokens whose trading has died or is dying, as memecoins.
+ */
 export const MEME_SCHEME: DialScheme = {
-  question: "What else should go?",
-  label: { definitely: "Just memecoins", probably: "+ dead tokens", maybe: "+ dying tokens" },
-  takes: (r, d) =>
-    Boolean(r.meme?.meme) || (d === "probably" && selectedByDial(r.verdict, "probably")) || (d === "maybe" && selectedByDial(r.verdict, "maybe")),
+  question: "Which memecoins?",
+  stops: ["definitely", "maybe"],
+  label: { definitely: "Tagged memecoins", probably: "Tagged memecoins", maybe: "All memecoins" },
+  takes: (r, d) => Boolean(r.meme?.meme) || (d === "maybe" && untaggedMeme(r)),
   rules: (d) =>
-    d === "definitely"
-      ? "Only tokens with memecoin evidence from CoinGecko: a category with \"meme\" in the name, GeckoTerminal's meme, animal or Pump.fun categories, or a token GeckoTerminal tracks as launched on a launchpad such as pump.fun. The ones still trading are sold for SOL."
-      : d === "probably"
-        ? `The memecoins, plus every token the autopsy finds Dead or Probably dead, memecoin data or not: under ${dollars(THRESHOLDS.probablyDead.vol30)} traded in 30 days and under ${dollars(THRESHOLDS.probablyDead.vol24)} in the last 24 hours.`
-        : `All of that, plus tokens the autopsy finds unlikely to recover: under ${dollars(THRESHOLDS.unlikely.vol30)} traded in 30 days, or under ${dollars(THRESHOLDS.unlikely.fadedVol30)} and down to ${Math.round(THRESHOLDS.unlikely.peakShare * 100)}% or less of their busiest week in the last year. Small dead memecoins often have no data but their trading. Provisional: the most likely to catch a token you'd keep.`,
-  describe: (r) => (r.meme?.meme ? { tag: "Memecoin", why: r.meme.because } : { tag: VERDICT_LABEL[r.verdict], why: r.reasons[0] }),
-  empty: "No memecoins here. Turn the dial to take the dead tokens too.",
+    d === "maybe"
+      ? `The tagged memecoins, plus the ones CoinGecko never tagged: tokens with no memecoin data whose trading has died or is dying (under ${dollars(THRESHOLDS.unlikely.vol30)} traded in 30 days, or under ${dollars(THRESHOLDS.unlikely.fadedVol30)} and down to ${Math.round(THRESHOLDS.unlikely.peakShare * 100)}% or less of their busiest week in the last year). Small memecoins rarely get a category. Check the review: an untagged token could be something you'd keep.`
+      : "Memecoins CoinGecko's data names: a category with \"meme\" in the name, GeckoTerminal's meme, animal or Pump.fun categories, or a token GeckoTerminal tracks as launched on a launchpad such as pump.fun. The ones still trading are sold for SOL.",
+  describe: (r) => ({ tag: "Memecoin", why: r.meme?.meme ? r.meme.because : `Untagged, and its trading is dying: ${r.reasons[0] ?? ""}` }),
+  empty: "No tagged memecoins here. Turn the dial to take the untagged ones too.",
 };
 
 interface DialProps {
@@ -68,7 +75,6 @@ interface DialProps {
   scheme?: DialScheme;
 }
 
-const DIALS: Dial[] = ["definitely", "probably", "maybe"];
 const COLOURS = ["#82daff", "#f9e471", "#86d59c", "#fbb6ec", "#efbc6b", "#f8ac9e", "#cebeef"];
 /** Ray i's colour, spread so neighbours differ; also its note in the hover-sound scale. */
 const colourOf = (i: number) => (i * 3) % COLOURS.length;
@@ -106,17 +112,17 @@ function layout(rays: DialRow[], dial: Dial, takes: DialScheme["takes"]): [numbe
   });
 }
 
-function nearestStop(angle: number): Dial {
-  return DIALS.reduce((best, d) => (Math.abs(STOP[d] - angle) < Math.abs(STOP[best] - angle) ? d : best), "definitely" as Dial);
+function nearestStop(angle: number, stops: Dial[]): Dial {
+  return stops.reduce((best, d) => (Math.abs(STOP[d] - angle) < Math.abs(STOP[best] - angle) ? d : best), stops[0]);
 }
 
 /** Arrow keys move between positions, as in any radio group. */
-function arrowKeys(e: KeyboardEvent, dial: Dial, setDial: (d: Dial) => void) {
-  const i = DIALS.indexOf(dial);
+function arrowKeys(e: KeyboardEvent, dial: Dial, setDial: (d: Dial) => void, stops: Dial[]) {
+  const i = stops.indexOf(dial);
   const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? i + 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? i - 1 : null;
-  if (next === null || next < 0 || next >= DIALS.length) return;
+  if (next === null || next < 0 || next >= stops.length) return;
   e.preventDefault();
-  setDial(DIALS[next]);
+  setDial(stops[next]);
   e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
 }
 
@@ -133,7 +139,7 @@ function TierInfo({ d, scheme }: { d: Dial; scheme: DialScheme }) {
 function Positions({ dial, setDial, counts, disabled, scheme = DEAD_SCHEME }: Omit<DialProps, "rays" | "removed">) {
   return (
     <div className="positions" role="radiogroup" aria-label={scheme.question}>
-      {DIALS.map((d) => (
+      {scheme.stops.map((d) => (
         <div key={d} className="pos-row">
           <button
             type="button"
@@ -143,7 +149,7 @@ function Positions({ dial, setDial, counts, disabled, scheme = DEAD_SCHEME }: Om
             className={`pos${dial === d ? " on" : ""}`}
             disabled={disabled}
             onClick={() => setDial(d)}
-            onKeyDown={(e) => arrowKeys(e, dial, setDial)}
+            onKeyDown={(e) => arrowKeys(e, dial, setDial, scheme.stops)}
           >
             <span>{scheme.label[d]}</span>
             <span>{counts[d]}</span>
@@ -221,7 +227,7 @@ export function FanDial(props: DialProps) {
   const turnTo = (e: PointerEvent) => {
     const a = angleAt(e);
     if (a === null) return;
-    const d = nearestStop(Math.max(START, Math.min(STOP.maybe, a)));
+    const d = nearestStop(Math.max(START, Math.min(STOP.maybe, a)), scheme.stops);
     if (d !== dial) setDial(d);
   };
 
@@ -251,7 +257,7 @@ export function FanDial(props: DialProps) {
             d={`M${f1(at(R + 12, START).x)} ${f1(at(R + 12, START).y)}A${R + 12} ${R + 12} 0 0 1 ${f1(at(R + 12, STOP.maybe).x)} ${f1(at(R + 12, STOP.maybe).y)}`}
             className="track"
           />
-          {DIALS.map((d) => {
+          {scheme.stops.map((d) => {
             const end = at(R + 26, STOP[d]);
             const label = at(R + 36, STOP[d]);
             return (
@@ -307,18 +313,18 @@ export function BurstDial(props: DialProps) {
   const { rays, dial, setDial, counts, disabled, scheme = DEAD_SCHEME } = props;
   const bursts = useMemo(
     () =>
-      DIALS.map((d) => {
+      scheme.stops.map((d) => {
         const n = counts[d];
         const step = n ? 90 / n : 0;
         const gap = Math.min(0.8, step * 0.18);
         return Array.from({ length: n }, (_, k) => wedge(START + k * step, START + k * step + step - gap, 300));
       }),
-    [counts],
+    [counts, scheme.stops],
   );
   void rays;
   return (
     <div className="bursts" role="radiogroup" aria-label={scheme.question}>
-      {DIALS.map((d, i) => (
+      {scheme.stops.map((d, i) => (
         <div key={d} className="burst-cell">
         <button
           type="button"
@@ -328,7 +334,7 @@ export function BurstDial(props: DialProps) {
           className={`burst${dial === d ? " on" : ""}`}
           disabled={disabled}
           onClick={() => setDial(d)}
-          onKeyDown={(e) => arrowKeys(e, dial, setDial)}
+          onKeyDown={(e) => arrowKeys(e, dial, setDial, scheme.stops)}
         >
           <svg viewBox="20 80 380 340" aria-hidden="true">
             {bursts[i].length === 0 ? (

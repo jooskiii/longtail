@@ -27,7 +27,7 @@ import { confirmAll, sendSigned } from "./tx/send";
 import { sleep } from "./util";
 import { phantom } from "./wallet";
 import { GuideLines, SoundToggle } from "./GuideLines";
-import { BurstDial, DEAD_SCHEME, FanDial, MEME_SCHEME } from "./dial";
+import { BurstDial, DEAD_SCHEME, FanDial, MEME_SCHEME, untaggedMeme } from "./dial";
 import { fetchStats, recordCleanup, type StatsSummary } from "./stats";
 import { StatsRow } from "./StatsRow";
 
@@ -41,9 +41,9 @@ const TIER_ORDER: Record<Verdict, number> = { dead: 0, "probably-dead": 1, "unli
 /** The two jobs: rug removal (dead tokens, by the dial) or dumping every memecoin. */
 type Mode = "dead" | "memes";
 /**
- * What "Dump memecoins" takes at a dial position: every token with memecoin evidence, then the
- * tokens the autopsy finds dead, then the dying ones (MEME_SCHEME in src/dial.tsx). Small dead
- * memecoins often have no category or launchpad data at all; the review labels each one for what it is.
+ * What "Dump memecoins" takes at a dial position: the memecoins CoinGecko's data tags, then also
+ * the untagged ones, tokens whose trading has died or is dying (MEME_SCHEME in src/dial.tsx).
+ * Small memecoins often never get a category or launchpad record.
  */
 const inMemeDump = (r: Row, d: Dial) => MEME_SCHEME.takes(r, d);
 const byValue = (a: { valueUsd: number | null }, b: { valueUsd: number | null }) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1);
@@ -194,7 +194,7 @@ export default function App() {
   const [watchInput, setWatchInput] = useState("");
   const [prep, setPrep] = useState<Prepared | null>(null);
   const [dial, setDial] = useState<Dial>("definitely");
-  /** The memecoin dump's own dial; it starts at its loosest, taking the dying tokens too. */
+  /** The memecoin dump's own dial; it starts at All memecoins, untagged ones included. */
   const [memeDial, setMemeDial] = useState<Dial>("maybe");
   const [mode, setMode] = useState<Mode>(() => (new URLSearchParams(location.search).get("mode") === "memes" ? "memes" : "dead"));
   const [removed, setRemoved] = useState<Set<string>>(new Set());
@@ -679,23 +679,14 @@ function ChooseAndReview(props: {
   const { prep, dial, selected, removed, mode } = props;
   const memes = useMemo(() => prep.rows.filter((r) => r.meme?.meme), [prep.rows]);
   const dump = useMemo(() => prep.rows.filter((r) => inMemeDump(r, props.memeDial)), [prep.rows, props.memeDial]);
-  // The memecoin dial's rays: memecoins first, most valuable first, then the dead, then the dying.
+  // The memecoin dial's rays: tagged memecoins first, most valuable first, then the untagged ones.
   const memeRays = useMemo(
-    () => [
-      ...memes.slice().sort(byValue),
-      ...prep.rows
-        .filter((r) => !r.meme?.meme && selectedByDial(r.verdict, "maybe"))
-        .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || byValue(a, b)),
-    ],
+    () => [...memes.slice().sort(byValue), ...prep.rows.filter(untaggedMeme).sort(byValue)],
     [memes, prep.rows],
   );
   const memeCounts = useMemo(
-    () => ({
-      definitely: memeRays.filter((r) => inMemeDump(r, "definitely")).length,
-      probably: memeRays.filter((r) => inMemeDump(r, "probably")).length,
-      maybe: memeRays.length,
-    }),
-    [memeRays],
+    () => ({ definitely: memes.length, probably: memes.length, maybe: memeRays.length }),
+    [memes, memeRays],
   );
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
   const countBy = useMemo(
@@ -750,8 +741,8 @@ function ChooseAndReview(props: {
             [
               "memes",
               "Dump memecoins",
-              "Every memecoin by CoinGecko's data, and, with the dial, the tokens the autopsy finds dead or dying. The ones that trade are sold for SOL.",
-              `${memes.length} memecoin${memes.length === 1 ? "" : "s"}${dump.length > memes.length ? ` and ${dump.length - memes.length} more dead` : ""}, listed at ${usd(dump.reduce((s, r) => s + (r.valueUsd ?? 0), 0))}`,
+              "Every memecoin, dead or still trading, including the ones CoinGecko never tagged. The ones that trade are sold for SOL.",
+              `${dump.length} memecoin${dump.length === 1 ? "" : "s"}, listed at ${usd(dump.reduce((s, r) => s + (r.valueUsd ?? 0), 0))}`,
             ],
           ] as const
         ).map(([m, title, what, count]) => (
@@ -795,13 +786,13 @@ function ChooseAndReview(props: {
       ) : (
         <>
           <h3 className="dial-q">
-            What else should go?{" "}
+            Which memecoins?{" "}
             <InfoTip label="How memecoins are found">
               <span className="tip-title">How memecoins are found</span>
-              A token counts when CoinGecko lists it under a category with "meme" in the name (Meme, Solana Meme…), when
-              GeckoTerminal puts it in a meme, animal or Pump.fun category, or when GeckoTerminal tracks it as a token
-              launched on a launchpad such as pump.fun. The dial adds the tokens the autopsy finds dead, then the dying
-              ones, since small dead memecoins often have no data left at all. Anything else is left alone.
+              Tagged: CoinGecko lists it under a category with "meme" in the name (Meme, Solana Meme…), GeckoTerminal puts
+              it in a meme, animal or Pump.fun category, or GeckoTerminal tracks it as launched on a launchpad such as
+              pump.fun. Untagged: small memecoins often never get any of these, so a token with none whose trading has died
+              or is dying counts too. Anything else is left alone.
             </InfoTip>
           </h3>
           <DialView
@@ -832,7 +823,7 @@ function ChooseAndReview(props: {
         </summary>
         {selected.length === 0 ? (
           <p className="muted">
-            {mode === "memes" ? "No memecoins or dead tokens found in this wallet." : "Nothing at this setting. Try a looser position on the dial."}
+            {mode === "memes" ? "No memecoins at this setting." : "Nothing at this setting. Try a looser position on the dial."}
           </p>
         ) : (
           <table className="review">
@@ -862,22 +853,21 @@ function ChooseAndReview(props: {
                     <div className="muted small">{shortMint(r.mint)}</div>
                   </td>
                   <td>
-                    {mode === "memes" && r.meme?.meme ? (
+                    {mode === "memes" ? (
                       <>
                         <span className="badge meme">Memecoin</span>
                         <ul className="evidence">
-                          <li>{r.meme.because}</li>
+                          {r.meme?.meme ? (
+                            <li>{r.meme.because}</li>
+                          ) : (
+                            <>
+                              <li>Untagged: no category or launchpad data, but its trading has died or is dying</li>
+                              {r.reasons.map((x) => (
+                                <li key={x}>{x}</li>
+                              ))}
+                            </>
+                          )}
                           <li>Autopsy: {VERDICT_LABEL[r.verdict]}</li>
-                        </ul>
-                      </>
-                    ) : mode === "memes" ? (
-                      <>
-                        <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
-                        <ul className="evidence">
-                          <li>No memecoin data, but the autopsy finds it dead or dying:</li>
-                          {r.reasons.map((x) => (
-                            <li key={x}>{x}</li>
-                          ))}
                         </ul>
                       </>
                     ) : (
@@ -917,7 +907,7 @@ function ChooseAndReview(props: {
 
       <details>
         <summary>
-          {mode === "memes" ? "Kept: not memecoins, and still trading" : "Not selected at this setting"} ({notSelected.length + prep.frozen.length}): why
+          {mode === "memes" ? "Not taken at this setting" : "Not selected at this setting"} ({notSelected.length + prep.frozen.length}): why
         </summary>
         <table className="review">
           <thead>
