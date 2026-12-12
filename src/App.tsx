@@ -517,7 +517,7 @@ export default function App() {
     <main>
       <header>
         <h1>
-          pristine.<span className="tagline"> oneshot wallet cleaner</span>
+          pristine,<span className="tagline"> oneshot wallet cleaner</span>
         </h1>
         {stage === "start" && (
           <p className="tag">
