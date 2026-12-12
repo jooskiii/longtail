@@ -4,7 +4,8 @@
 // A cleanup is a successful transaction signed by one wallet, which also pays its
 // fee, that uses only the programs pristine builds with (rule 4: SPL Token,
 // Token-2022, Compute Budget and Jupiter, plus the Associated Token Account
-// program Jupiter uses for its temporary wrapped-SOL account), closes at least one
+// program Jupiter uses for its temporary wrapped-SOL account, and Lighthouse,
+// whose read-only assertions Phantom appends to transactions it protects), closes at least one
 // token account back into that wallet, and leaves the wallet with more SOL.
 
 export const CLEANUP_PROGRAMS = new Set([
@@ -13,6 +14,7 @@ export const CLEANUP_PROGRAMS = new Set([
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
   "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
   "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+  "L2TExMFKdjpN9kozasaurPtfewpTkXatwHn4bVR6",
 ]);
 const TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
 

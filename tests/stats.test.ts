@@ -45,6 +45,11 @@ expect("backfill window", why(tx({ time: BACKFILL.from + 100 }), NOW), "ok");
 expect("future", why(tx({ time: NOW + 3600 })), "too old");
 expect("two signers", why(tx({ keys: [{ pubkey: W, signer: true }, { pubkey: OTHER, signer: true }] })), "not signed by one wallet");
 expect(
+  "Phantom's Lighthouse assertions are fine",
+  why(tx({ ixs: [{ programId: "L2TExMFKdjpN9kozasaurPtfewpTkXatwHn4bVR6" }, { programId: TOKEN, parsed: { type: "closeAccount", info: { destination: W, owner: W } } }] })),
+  "ok",
+);
+expect(
   "system transfer",
   why(tx({ ixs: [{ programId: "11111111111111111111111111111111" }, { programId: TOKEN, parsed: { type: "closeAccount", info: { destination: W, owner: W } } }] })),
   "uses other programs",
