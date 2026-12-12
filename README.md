@@ -1,6 +1,6 @@
 # pristine
 
-Clean the dead tokens out of a Solana wallet, see the evidence for each verdict, and take back the SOL locked in them, in one wallet approval for most wallets.
+Clear the dead tokens, or every memecoin, out of a Solana wallet, see the evidence for each token, and take back the SOL locked in them, in one wallet approval for most wallets.
 
 Built for the **CoinGecko API × Superteam Long Tail hackathon** (December 2026).
 
@@ -8,7 +8,7 @@ Built for the **CoinGecko API × Superteam Long Tail hackathon** (December 2026)
 - **Demo video (≤ 3 min):** _TBD_
 - **Track:** _decided at submission_
 
-> Status: rug removal (option 3 below) works end to end and has cleaned real wallets. "Liquidate wallet" and "Dump memecoins" are planned. Phantom is the only wallet supported so far.
+> Status: two jobs, rug removal and dumping memecoins. Rug removal works end to end and has cleaned real wallets; dumping memecoins is new and uses the same planner. Phantom is the only wallet supported so far.
 
 ## Screenshots
 
@@ -19,8 +19,12 @@ _Add 2–4 screenshots or GIFs here before submitting._
 The page shows one stage at a time: when a stage is done it fades out and the next rises in, with a step indicator above.
 
 1. **Connect Phantom**, or look at any wallet address read-only (everything works except approving). The autopsy starts straight away.
-2. **Prepare.** pristine reads every token account, asks CoinGecko about each token and runs an autopsy on it, with a progress bar. NFTs and 0-decimal collectibles are counted and left alone: pristine covers fungible tokens only.
-3. **Choose and review**, one stage. Rug removal takes only the tokens the autopsy finds dead. A three-position dial sets how sure it has to be: **Definitely dead**, **Probably dead** or **Maybe dead**. Each position shows how many tokens it selects, and an "i" beside it gives the exact thresholds. Below the dial, a dropdown lists only the selected tokens, each with its verdict, the evidence behind it, CoinGecko's value and what Jupiter will actually pay for it. Untick anything you want to keep. Prices load in the background while you read. A second list shows every token that wasn't selected and why. Empty token accounts are closed for their deposits too.
+2. **Prepare.** pristine reads every token account, asks CoinGecko about each token, runs an autopsy on it and checks its categories, with a progress bar. NFTs and 0-decimal collectibles are counted and left alone: pristine covers fungible tokens only.
+3. **Choose and review**, one stage. Pick one of two jobs:
+   - **Rug removal** takes only the tokens the autopsy finds dead. A three-position dial sets how sure it has to be: **Definitely dead**, **Probably dead** or **Maybe dead**. Each position shows how many tokens it selects, and an "i" beside it gives the exact thresholds.
+   - **Dump memecoins** takes every memecoin, dead or still trading: a token CoinGecko lists counts when one of its categories has "meme" in the name; a token it doesn't list counts when GeckoTerminal puts it in a meme, animal or Pump.fun category. No category data means it's left alone. Rules: `src/memes.ts`.
+
+   Below, a dropdown lists only the selected tokens, each with the evidence for it, CoinGecko's value and what Jupiter will actually pay for it. Untick anything you want to keep. Prices load in the background while you read. A second list shows every token that wasn't selected and why. Empty token accounts are closed for their deposits too.
 4. **Confirm.** pristine plans and simulates every transaction, then shows what will be sold, burned and closed, how many approvals Phantom will ask for, roughly how long it takes and how much SOL comes back.
 5. **Clean up.** Approve in Phantom; a progress bar follows each transaction to confirmation, and a receipt lists every token with its Solscan link and your balance change. Anything that didn't go through can be retried.
 
@@ -54,11 +58,10 @@ The review also puts CoinGecko's listed value next to Jupiter's live sale price.
 
 `/scan/<wallet>` is a quick, read-only scan that anyone can open or share. Pasted into X, Telegram or Discord, the link's preview carries the numbers.
 
-- **Sell everything:** each token sold into its CoinGecko liquidity (`total_reserve_in_usd`) as if it were one constant-product pool, plus the deposit back from every account pristine can close, in SOL.
-- **Memecoins:** tokens in a CoinGecko "Meme" category (GeckoTerminal's categories for unlisted tokens worth a dollar or more), and what they'd sell for.
+- **Memecoins:** tokens in a CoinGecko "Meme" category (GeckoTerminal's categories for unlisted tokens worth a dollar or more), and what they'd sell for: each sold into its CoinGecko liquidity (`total_reserve_in_usd`) as if it were one constant-product pool.
 - **No real market:** tokens with under $1,000 of liquidity, and the SOL locked in their accounts. This is broader than the autopsy's Dead verdicts, which come from trading history.
 
-It runs in one Worker call so it fits Cloudflare's free plan: one RPC batch, the wallet balances and day-cached category lookups. Scans are cached for 10 minutes; new ones are limited to 10 a minute per visitor. "Run the full autopsy" opens `/?wallet=<wallet>`, which looks at the wallet read-only and starts preparing.
+It runs in one Worker call so it fits Cloudflare's free plan: one RPC batch, the wallet balances and day-cached category lookups. Scans are cached for 10 minutes; new ones are limited to 10 a minute per visitor. Each card links to its job on the main page (`/?wallet=<wallet>` for dead tokens, `&mode=memes` for memecoins), which looks at the wallet read-only and starts preparing.
 
 ## How CoinGecko API is used
 
@@ -69,8 +72,8 @@ All calls go through the Worker in `worker/`, which holds the key server-side. D
 | `GET /onchain/wallets/{address}/balances?networks=solana` | Names, symbols, values and listed-coin ids for every holding, and the SOL price |
 | `GET /onchain/networks/solana/tokens/{mint}/pools` | Whether the token has pools, and its 24-hour volume across them |
 | `GET /onchain/networks/solana/tokens/{mint}/ohlcv/day` | Volume over the last 30 and 90 days |
-| `GET /onchain/networks/solana/tokens/{mint}/info` | GeckoTerminal score's transaction component, for the Dead verdict; GeckoTerminal categories in the scan |
-| `GET /coins/{id}` | A listed coin's categories, to count memecoins in the scan |
+| `GET /onchain/networks/solana/tokens/{mint}/info` | GeckoTerminal score's transaction component, for the Dead verdict; GeckoTerminal categories for unlisted memecoins |
+| `GET /coins/{id}` | A listed coin's categories, to find memecoins (served trimmed to just the categories by `/api/coin/{id}/categories`) |
 
 The Worker also allowlists the holders chart, top holders, trades, liquidity events and wallet PnL endpoints, used in research and planned for a deeper per-token autopsy view.
 

@@ -18,20 +18,18 @@ export function usdText(usd: number): string {
   return `$${usd.toLocaleString("en-US", { maximumFractionDigits: usd < 100 ? 2 : 0, minimumFractionDigits: usd < 100 ? 2 : 0 })}`;
 }
 
-/** Everything sold plus every closable account's deposit, in SOL (null without a SOL price). */
-export function liquidationSol(s: ScanResult): number | null {
-  if (!s.solUsd) return null;
-  return s.saleUsd / s.solUsd + s.depositsLamports / LAMPORTS_PER_SOL;
+/** Value after selling `value` into one constant-product pool holding `reserve` in total (half on each side). */
+export function saleEstimate(value: number, reserve: number): number {
+  if (value <= 0 || reserve <= 0) return 0;
+  const side = reserve / 2;
+  return (value * side) / (side + value);
 }
 
 export const depositsSol = (lamports: number) => lamports / LAMPORTS_PER_SOL;
 
 /** One line for link previews. */
 export function scanSummary(s: ScanResult): string {
-  const liq = liquidationSol(s);
-  const sell = liq === null ? `${usdText(s.saleUsd)} plus ${solText(depositsSol(s.depositsLamports))} SOL in deposits` : `≈ ${solText(liq)} SOL`;
   return [
-    `Sell everything: ${sell}.`,
     `Memecoins: ${s.memes.count}, worth ≈ ${usdText(s.memes.saleUsd)}.`,
     `No real market: ${s.noMarket.count} of ${s.tokens} tokens, ${solText(depositsSol(s.noMarket.depositsLamports))} SOL locked in their accounts.`,
   ].join(" ");

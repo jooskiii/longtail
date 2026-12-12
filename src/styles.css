@@ -422,52 +422,36 @@ input[type="radio"] {
 /* Choosing: option cards and the dial. */
 .options {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
+/* The two jobs, as a two-way choice: the chosen one carries the prism band, the other is dashed. */
 .option {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
   padding: 12px 14px;
-  border: 2px solid var(--ink);
+  text-align: left;
+  border: 2px dashed var(--ink);
 }
 
 .option.chosen {
   padding-top: 18px;
-  background: var(--prism) left top / 100% 6px no-repeat;
+  border-style: solid;
+  background: var(--prism) left top / 100% 6px no-repeat, var(--ground);
 }
 
-.option.disabled {
-  position: relative;
-  border-style: dashed;
-  color: #6e6e6e;
+.option-title {
+  font-size: 18px;
+  line-height: 22px;
 }
 
-.option.disabled .muted {
-  color: #6e6e6e;
-}
-
-/* Stamped over options that aren't ready: each letter a prism colour, outlined in black like the fan. */
-.soon {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  transform: rotate(-4deg);
-  -webkit-text-stroke: 2px var(--ink);
-  paint-order: stroke fill;
-  /* a white halo knocks the grey text back where the letters cross it */
-  text-shadow:
-    0 0 2px var(--ground),
-    0 0 4px var(--ground),
-    0 0 6px var(--ground);
+.option-count {
+  margin-top: auto;
+  font-size: 14px;
+  line-height: 18px;
 }
 
 .sr-only {
@@ -516,6 +500,11 @@ input[type="radio"] {
 }
 
 /* The dial: a prism fan (one ray per token) or three bursts (/bursts). src/dial.tsx */
+.dial-q .tip.info {
+  vertical-align: 2px;
+  margin-left: 4px;
+}
+
 .dial-q {
   margin: 24px 0 8px;
   font-weight: 400;
@@ -704,14 +693,21 @@ a.button.primary {
 
 .scan-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
 .scan-card {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding: 14px;
   border: 2px solid var(--ink);
+}
+
+.scan-card .button {
+  align-self: flex-start;
+  margin-top: auto;
 }
 
 .scan-card h2 {
@@ -728,7 +724,7 @@ a.button.primary {
 }
 
 .scan-card .small {
-  margin: 0;
+  margin: 0 0 14px;
 }
 
 details {
@@ -782,6 +778,11 @@ tr.kept {
 
 .badge.unlikely-to-recover {
   border-style: dashed;
+}
+
+.badge.meme {
+  border-width: 2px;
+  border-image: var(--prism) 1;
 }
 
 .evidence {

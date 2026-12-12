@@ -44,6 +44,11 @@ export function isSignature(value: string | null | undefined): value is string {
   return decoded !== null && decoded.length === 64;
 }
 
+/** True when the string looks like a CoinGecko coin id: lowercase letters, digits, dots, dashes and underscores. */
+export function isCoinId(value: string | null | undefined): value is string {
+  return !!value && /^[a-z0-9][a-z0-9._-]{0,99}$/.test(value) && !value.includes("..");
+}
+
 /** Parse a whole number within [min, max]; returns null otherwise. */
 export function intInRange(value: string | null, min: number, max: number): number | null {
   if (value === null || !/^\d{1,15}$/.test(value)) return null;

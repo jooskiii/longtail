@@ -1,13 +1,17 @@
-// pristine: one stage at a time. Connect → autopsy → choose and review (option 3,
-// rug removal, with the dial) → confirm → clean up → receipt. Options 1 and 2 are placeholders.
-// Switching account in Phantom starts the next wallet, so several can be cleaned in a row.
+// pristine: one stage at a time. Connect → autopsy → choose and review → confirm → clean
+// up → receipt. Two jobs: rug removal (the dead tokens, set with the dial) or dumping every
+// memecoin (by CoinGecko's categories, src/memes.ts). Switching account in Phantom starts the
+// next wallet, so several can be cleaned in a row.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { isPubkey } from "../worker/validate";
 import { PublicKey } from "@solana/web3.js";
 import { fetchMintInfo, fetchTokenAccounts, fetchWallet, LAMPORTS_PER_SOL, type Holding as CgHolding } from "./api";
-import { classify, selectedByDial, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
-import { fetchSignals } from "./signals";
+import { classify, DIAL_LABEL, selectedByDial, VERDICT_LABEL, type Dial, type Verdict } from "./classify";
+import { fetchMemes, fetchSignals } from "./signals";
+import type { MemeEvidence } from "./memes";
+import { InfoTip } from "./InfoTip";
+import { ScanFan } from "./ScanPage";
 import { RouteQueue } from "./routeQueue";
 import { splitByScope } from "./scope";
 import {
@@ -35,6 +39,10 @@ const MIN_SALE_LAMPORTS = 20_000n;
 const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
 const TIER_ORDER: Record<Verdict, number> = { dead: 0, "probably-dead": 1, "unlikely-to-recover": 2, "not-classified": 3 };
 
+/** The two jobs: rug removal (dead tokens, by the dial) or dumping every memecoin. */
+type Mode = "dead" | "memes";
+const byValue = (a: { valueUsd: number | null }, b: { valueUsd: number | null }) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1);
+
 interface Row {
   mint: string;
   /** Untrusted token metadata: rendered as text only, never as a link (rule 3). */
@@ -43,6 +51,8 @@ interface Row {
   valueUsd: number | null;
   verdict: Verdict;
   reasons: string[];
+  /** Is it a memecoin, by CoinGecko's categories? null when there's no category data. */
+  meme: MemeEvidence | null;
 }
 
 interface Prepared {
@@ -179,6 +189,7 @@ export default function App() {
   const [watchInput, setWatchInput] = useState("");
   const [prep, setPrep] = useState<Prepared | null>(null);
   const [dial, setDial] = useState<Dial>("definitely");
+  const [mode, setMode] = useState<Mode>(() => (new URLSearchParams(location.search).get("mode") === "memes" ? "memes" : "dead"));
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [closeEmpties, setCloseEmpties] = useState(true);
   const [, setRouteTick] = useState(0);
@@ -223,19 +234,22 @@ export default function App() {
   }, [stage]);
 
   const selected = useMemo(
-    () => (prep ? prep.rows.filter((r) => selectedByDial(r.verdict, dial)) : []),
-    [prep, dial],
+    () =>
+      !prep
+        ? []
+        : mode === "memes"
+          ? prep.rows.filter((r) => r.meme?.meme).sort(byValue)
+          : prep.rows.filter((r) => selectedByDial(r.verdict, dial)),
+    [prep, dial, mode],
   );
   const included = useMemo(() => selected.filter((r) => !removed.has(r.mint)), [selected, removed]);
 
   // Background sale routes for what's selected, most certain verdicts first, then by value.
   useEffect(() => {
     if (!queue.current) return;
-    const order = [...included].sort(
-      (a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || (b.valueUsd ?? -1) - (a.valueUsd ?? -1),
-    );
+    const order = [...included].sort((a, b) => (mode === "memes" ? 0 : TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict]) || byValue(a, b));
     queue.current.want(order.map((r) => r.mint));
-  }, [included]);
+  }, [included, mode]);
 
   /** Back to the start for a different wallet (or none): everything prepared for the last one is dropped. */
   function startOver(next: string | null, isConnected: boolean) {
@@ -338,6 +352,7 @@ export default function App() {
         valueUsd: cg.get(a.mint)?.valueUsd ?? null,
         verdict: "not-classified",
         reasons: [],
+        meme: null,
       });
       const live = fungible.filter((a) => a.amountRaw !== "0" && !a.frozen && a.mint !== WRAPPED_SOL);
       const frozen = fungible.filter((a) => a.frozen).map(base);
@@ -345,14 +360,19 @@ export default function App() {
 
       const authority = new Map([...mintInfo].map(([m, i]) => [m, i.mintAuthority]));
       const mints = [...new Set(live.map((a) => a.mint))];
-      const signals = await fetchSignals(mints, authority, (done, total) => step("Running the autopsy on each token", done, total));
+      // The autopsy's signals, and alongside them each token's CoinGecko categories for "Dump memecoins".
+      const coinIds = new Map(mints.map((m) => [m, cg.get(m)?.coingeckoId ?? null]));
+      const [signals, memes] = await Promise.all([
+        fetchSignals(mints, authority, (done, total) => step("Running the autopsy on each token", done, total)),
+        fetchMemes(mints, coinIds),
+      ]);
       const seen = new Set<string>();
       const rows: Row[] = [];
       for (const a of live) {
         if (seen.has(a.mint)) continue;
         seen.add(a.mint);
         const c = classify(signals.get(a.mint)!);
-        rows.push({ ...base(a), verdict: c.verdict, reasons: c.reasons });
+        rows.push({ ...base(a), verdict: c.verdict, reasons: c.reasons, meme: memes.get(a.mint) ?? null });
       }
 
       if (ownerRef.current !== owner) return; // the wallet changed while this was running
@@ -493,7 +513,9 @@ export default function App() {
           pristine,<span className="tagline"> keep your wallet clean</span>
         </h1>
         {stage === "start" && (
-          <p className="tag">Clean the dead tokens out of your Solana wallet and take back the SOL locked in them.</p>
+          <p className="tag">
+            Clear the dead tokens, or every memecoin, out of your Solana wallet and take back the SOL locked in them.
+          </p>
         )}
       </header>
 
@@ -547,8 +569,8 @@ export default function App() {
             <h2 tabIndex={-1}>Running the autopsy</h2>
             <ProgressBar progress={phase.progress} />
             <p className="small">
-              Each token is judged on its CoinGecko trading data: pools, volume over the last day, month and year. Data
-              provided by CoinGecko.
+              Each token is judged on its CoinGecko trading data (pools, volume over the last day, month and year) and
+              checked against CoinGecko's categories for memecoins. Data provided by CoinGecko.
             </p>
             <SessionTally session={session} />
           </section>
@@ -559,6 +581,8 @@ export default function App() {
             prep={prep}
             dial={dial}
             setDial={setDial}
+            mode={mode}
+            setMode={setMode}
             selected={selected}
             removed={removed}
             setRemoved={setRemoved}
@@ -578,6 +602,7 @@ export default function App() {
             plan={phase.plan}
             prep={prep}
             canApprove={connected}
+            mode={mode}
             onBack={() => setPhase({ name: "ready" })}
             onApprove={() => startSending(phase.plan)}
           />
@@ -626,6 +651,8 @@ function ChooseAndReview(props: {
   prep: Prepared;
   dial: Dial;
   setDial: (d: Dial) => void;
+  mode: Mode;
+  setMode: (m: Mode) => void;
   selected: Row[];
   removed: Set<string>;
   setRemoved: (s: Set<string>) => void;
@@ -638,7 +665,12 @@ function ChooseAndReview(props: {
   includedCount: number;
   session: SessionEntry[];
 }) {
-  const { prep, dial, selected, removed } = props;
+  const { prep, dial, selected, removed, mode } = props;
+  const memes = useMemo(() => prep.rows.filter((r) => r.meme?.meme).sort(byValue), [prep.rows]);
+  const memeRays = useMemo(
+    () => [...memes.map(() => 1 as const), ...prep.rows.filter((r) => !r.meme?.meme).map(() => 0 as const)],
+    [memes, prep.rows],
+  );
   const counts = (d: Dial) => prep.rows.filter((r) => selectedByDial(r.verdict, d)).length;
   const countBy = useMemo(
     () => ({ definitely: counts("definitely"), probably: counts("probably"), maybe: counts("maybe") }),
@@ -653,9 +685,20 @@ function ChooseAndReview(props: {
     [prep.rows],
   );
   const DialView = DIAL_STYLE === "bursts" ? BurstDial : FanDial;
-  const notSelected = prep.rows
-    .filter((r) => !selectedByDial(r.verdict, dial))
-    .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
+  const notSelected =
+    mode === "memes"
+      ? prep.rows.filter((r) => !r.meme?.meme).sort(byValue)
+      : prep.rows
+          .filter((r) => !selectedByDial(r.verdict, dial))
+          .sort((a, b) => TIER_ORDER[a.verdict] - TIER_ORDER[b.verdict] || byValue(a, b));
+  const pick = (m: Mode) => !props.disabled && props.setMode(m);
+  const arrows = (e: React.KeyboardEvent) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next: Mode = mode === "dead" ? "memes" : "dead";
+    pick(next);
+    e.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-mode="${next}"]`)?.focus();
+  };
   const deposits =
     selected.filter((r) => !removed.has(r.mint)).reduce((s, r) => s + r.lamports, 0) +
     (props.closeEmpties ? prep.empties.reduce((s, r) => s + r.lamports, 0) : 0);
@@ -674,37 +717,68 @@ function ChooseAndReview(props: {
         {prep.nftCount} NFTs and {prep.collectibleCount} collectibles. SOL balance {sol(prep.balance)}.
       </p>
       <SessionTally session={props.session} />
-      <div className="options">
-        <div className="option disabled">
-          <strong>Liquidate wallet</strong>
-          <span className="muted">Sell or burn every token.</span>
-          <ComingSoon />
-        </div>
-        <div className="option disabled">
-          <strong>Dump memecoins</strong>
-          <span className="muted">Sell or burn every memecoin, using CoinGecko's categories.</span>
-          <ComingSoon />
-        </div>
-        <div className="option chosen">
-          <strong>Rug removal</strong>
-          <span className="muted">Only tokens the autopsy finds dead, judged on CoinGecko data.</span>
-        </div>
+      <div className="options" role="radiogroup" aria-label="What to clear">
+        {(
+          [
+            ["dead", "Rug removal", "Only the tokens the autopsy finds dead, judged on CoinGecko trading data.", `${countBy[dial]} at ${DIAL_LABEL[dial]}`],
+            [
+              "memes",
+              "Dump memecoins",
+              "Every memecoin, dead or still trading, by CoinGecko's categories. The ones that trade are sold for SOL.",
+              `${memes.length} memecoin${memes.length === 1 ? "" : "s"}, listed at ${usd(memes.reduce((s, r) => s + (r.valueUsd ?? 0), 0))}`,
+            ],
+          ] as const
+        ).map(([m, title, what, count]) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            data-mode={m}
+            aria-checked={mode === m}
+            tabIndex={mode === m ? 0 : -1}
+            className={`option${mode === m ? " chosen" : ""}`}
+            disabled={props.disabled}
+            onClick={() => pick(m)}
+            onKeyDown={arrows}
+          >
+            <span className="option-title">{title}</span>
+            <span className="muted">{what}</span>
+            <span className="option-count">{count}</span>
+          </button>
+        ))}
       </div>
 
-      <h3 className="dial-q">How sure should we be?</h3>
-      <DialView
-        rays={rays}
-        dial={dial}
-        setDial={props.setDial}
-        counts={countBy}
-        removed={removed}
-        disabled={props.disabled}
-      />
-      <p className="muted">
-        {dial === "definitely"
-          ? "Only tokens with no real trading left. Tested with no false positives on our labelled wallet."
-          : "Looser: also takes tokens that still trade a little but are unlikely to recover. More likely to include something you'd keep, so check the review."}
-      </p>
+      {mode === "dead" ? (
+        <>
+          <h3 className="dial-q">How sure should we be?</h3>
+          <DialView rays={rays} dial={dial} setDial={props.setDial} counts={countBy} removed={removed} disabled={props.disabled} />
+          <p className="muted">
+            {dial === "definitely"
+              ? "Only tokens with no real trading left. Tested with no false positives on our labelled wallet."
+              : "Looser: also takes tokens that still trade a little but are unlikely to recover. More likely to include something you'd keep, so check the review."}
+          </p>
+        </>
+      ) : (
+        <>
+          <h3 className="dial-q">
+            Your memecoins{" "}
+            <InfoTip label="How memecoins are found">
+              <span className="tip-title">How memecoins are found</span>
+              A token CoinGecko lists as a coin counts when one of its CoinGecko categories has "meme" in the name, such as
+              Meme or Solana Meme. A token it doesn't list counts when GeckoTerminal puts it in a meme, animal or Pump.fun
+              category. Tokens with no category data are left alone.
+            </InfoTip>
+          </h3>
+          <div className="scan-top">
+            <ScanFan rays={memeRays} />
+            <p className="small">
+              One ray per token: colour for a memecoin, a dashed line for the rest. The memecoins that still trade are sold
+              for SOL at Jupiter's price, dead ones are burned, and every account is closed for its deposit. Check what
+              each sells for below, and untick any you want to keep.
+            </p>
+          </div>
+        </>
+      )}
       <p>
         <strong>{props.includedCount}</strong> tokens selected
         {props.closeEmpties && prep.empties.length ? <> and {prep.empties.length} empty accounts</> : null}. Deposits to
@@ -717,14 +791,16 @@ function ChooseAndReview(props: {
           Check the {selected.length} selected tokens and untick any you want to keep
         </summary>
         {selected.length === 0 ? (
-          <p className="muted">Nothing at this setting. Try a looser position on the dial.</p>
+          <p className="muted">
+            {mode === "memes" ? "No memecoins found in this wallet." : "Nothing at this setting. Try a looser position on the dial."}
+          </p>
         ) : (
           <table className="review">
             <thead>
               <tr>
                 <th>Clear</th>
                 <th>Token</th>
-                <th>Verdict and evidence</th>
+                <th>{mode === "memes" ? "Why it's a memecoin" : "Verdict and evidence"}</th>
                 <th>CoinGecko value</th>
                 <th>Sells for</th>
               </tr>
@@ -746,12 +822,24 @@ function ChooseAndReview(props: {
                     <div className="muted small">{shortMint(r.mint)}</div>
                   </td>
                   <td>
-                    <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
-                    <ul className="evidence">
-                      {r.reasons.map((x) => (
-                        <li key={x}>{x}</li>
-                      ))}
-                    </ul>
+                    {mode === "memes" ? (
+                      <>
+                        <span className="badge meme">Memecoin</span>
+                        <ul className="evidence">
+                          <li>{r.meme?.because}</li>
+                          <li>Autopsy: {VERDICT_LABEL[r.verdict]}</li>
+                        </ul>
+                      </>
+                    ) : (
+                      <>
+                        <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
+                        <ul className="evidence">
+                          {r.reasons.map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                   </td>
                   <td>{usd(r.valueUsd)}</td>
                   <td>
@@ -779,7 +867,7 @@ function ChooseAndReview(props: {
 
       <details>
         <summary>
-          Not selected at this setting ({notSelected.length + prep.frozen.length}): why
+          {mode === "memes" ? "Not memecoins" : "Not selected at this setting"} ({notSelected.length + prep.frozen.length}): why
         </summary>
         <table className="review">
           <thead>
@@ -797,15 +885,22 @@ function ChooseAndReview(props: {
                   <div className="muted small">{shortMint(r.mint)}</div>
                 </td>
                 <td>
-                  <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
+                  {mode === "memes" ? (
+                    <span className="badge">{r.meme ? "Not a memecoin" : "No category data"}</span>
+                  ) : (
+                    <span className={`badge ${r.verdict}`}>{VERDICT_LABEL[r.verdict]}</span>
+                  )}
                 </td>
                 <td>
                   <ul className="evidence">
-                    {(r.verdict === "not-classified" ? r.reasons : [`Only selected further along the dial`, ...r.reasons]).map(
-                      (x) => (
-                        <li key={x}>{x}</li>
-                      ),
-                    )}
+                    {(mode === "memes"
+                      ? [r.meme?.because ?? "CoinGecko has no category data for it, so it's left alone"]
+                      : r.verdict === "not-classified"
+                        ? r.reasons
+                        : [`Only selected further along the dial`, ...r.reasons]
+                    ).map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
                   </ul>
                 </td>
               </tr>
@@ -833,29 +928,6 @@ function ChooseAndReview(props: {
         </button>
       )}
     </section>
-  );
-}
-
-const PRISM_COLOURS = ["#82daff", "#f9e471", "#efbc6b", "#f8ac9e", "#86d59c", "#fbb6ec", "#cebeef"];
-
-/** "COMING SOON" stamped over an option, each letter in the next prism colour. */
-function ComingSoon() {
-  let k = 0;
-  return (
-    <span className="soon">
-      <span className="sr-only">Coming soon</span>
-      <span aria-hidden="true">
-        {Array.from("COMING SOON", (ch, i) =>
-          ch === " " ? (
-            <span key={i}> </span>
-          ) : (
-            <span key={i} style={{ color: PRISM_COLOURS[k++ % PRISM_COLOURS.length] }}>
-              {ch}
-            </span>
-          ),
-        )}
-      </span>
-    </span>
   );
 }
 
@@ -906,12 +978,14 @@ function Confirm({
   plan,
   prep,
   canApprove,
+  mode,
   onBack,
   onApprove,
 }: {
   plan: Plan;
   prep: Prepared;
   canApprove: boolean;
+  mode: Mode;
   onBack: () => void;
   onApprove: () => void;
 }) {
@@ -942,6 +1016,12 @@ function Confirm({
           {hasSales ? " Sales can come in up to 3% lower." : ""}
         </li>
       </ul>
+      {mode === "memes" && hasSales && (
+        <p className="warn">
+          Dumping memecoins sells the ones that still trade, at Jupiter's price when you approve. Sold tokens are gone;
+          go back to untick any you want to keep.
+        </p>
+      )}
       {plan.burns.length > 0 && (
         <p className="warn">
           Burned tokens are destroyed for good. They had no buyer worth selling to; only their deposits come back.

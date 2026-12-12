@@ -1,9 +1,12 @@
-// A quick, read-only scan of one wallet for the shareable scan link (/scan/<wallet>).
+// A quick, read-only scan of one wallet for the shareable scan link (/scan/<wallet>):
+// its memecoins, and the tokens with no real market left.
 // It has to fit in one Worker invocation on the free plan (50 upstream calls,
 // little CPU), so it uses one RPC batch, CoinGecko's wallet balances and a few
 // cached category lookups, and no per-token history. The full autopsy (dead
 // verdicts from trading history, src/classify.ts) stays on the main page.
 import type { AppEnv } from "./env";
+import { isMemeCategory, MEME_GT_CATEGORIES } from "../src/memes";
+import { saleEstimate } from "../src/scanText";
 import type { ScanResult } from "../src/scanTypes";
 
 export type { ScanResult };
@@ -16,8 +19,6 @@ export const NO_MARKET_RESERVE_USD = 1_000;
 const MAX_BALANCE_PAGES = 15;
 const MAX_LISTED_LOOKUPS = 15;
 const MAX_UNLISTED_LOOKUPS = 5;
-/** GeckoTerminal categories that mark an unlisted token as a memecoin. */
-const MEME_GT = new Set(["meme", "memes", "dog", "cat", "frog", "animal", "with-something", "pepe", "pump-fun"]);
 
 interface Holding {
   mint: string;
@@ -36,13 +37,6 @@ const num = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
   return Number.isFinite(n) ? n : null;
 };
-
-/** Value after selling `value` into one constant-product pool holding `reserve` in total (half on each side). */
-export function saleEstimate(value: number, reserve: number): number {
-  if (value <= 0 || reserve <= 0) return 0;
-  const side = reserve / 2;
-  return (value * side) / (side + value);
-}
 
 async function tokenAccounts(env: AppEnv, owner: string): Promise<{ holdings: Holding[]; partial: boolean }> {
   const body = TOKEN_PROGRAMS.map((programId, id) => ({
@@ -141,7 +135,7 @@ async function coinIsMeme(env: AppEnv, id: string): Promise<boolean> {
     { localization: "false", tickers: "false", market_data: "false", community_data: "false", developer_data: "false", sparkline: "false" },
     86_400,
   )) as { categories?: unknown[] };
-  return (coin.categories ?? []).some((c) => typeof c === "string" && /meme/i.test(c));
+  return (coin.categories ?? []).some(isMemeCategory);
 }
 
 /** GeckoTerminal's categories for an unlisted token. */
@@ -149,7 +143,7 @@ async function tokenIsMeme(env: AppEnv, mint: string): Promise<boolean> {
   const info = (await cg(env, `/onchain/networks/solana/tokens/${mint}/info`, {}, 86_400)) as {
     data?: { attributes?: { gt_category_ids?: unknown[] } };
   };
-  return (info.data?.attributes?.gt_category_ids ?? []).some((c) => typeof c === "string" && MEME_GT.has(c));
+  return (info.data?.attributes?.gt_category_ids ?? []).some((c) => typeof c === "string" && MEME_GT_CATEGORIES.has(c));
 }
 
 export async function scanWallet(env: AppEnv, owner: string): Promise<ScanResult> {
@@ -223,15 +217,8 @@ export async function scanWallet(env: AppEnv, owner: string): Promise<ScanResult
     nonFungible,
     emptyAccounts,
     depositsLamports: sum(tokens, (t) => t.lamports) + emptyLamports,
-    listedUsd: sum(tokens, (t) => t.listed),
-    saleUsd: sum(tokens, (t) => t.sale),
     memes: { count: memes.length, listedUsd: sum(memes, (t) => t.listed), saleUsd: sum(memes, (t) => t.sale), unchecked },
-    noMarket: {
-      count: dead.length,
-      listedUsd: sum(dead, (t) => t.listed),
-      saleUsd: sum(dead, (t) => t.sale),
-      depositsLamports: sum(dead, (t) => t.lamports),
-    },
+    noMarket: { count: dead.length, depositsLamports: sum(dead, (t) => t.lamports) },
     rays: tokens.slice(0, 160).map((t) => (t.market ? 1 : 0)),
     partial: accounts.partial || bal.partial || unchecked > 0,
   };

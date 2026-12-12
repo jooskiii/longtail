@@ -1,11 +1,11 @@
 // /scan: the quick scan for several wallets at once. One row per wallet and a
-// total, so you can see where the SOL is before cleaning them one after another.
+// total: their memecoins and their tokens with no market left, before cleaning them one after another.
 // Read-only; each wallet is the same scan as /scan/<wallet>.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { isPubkey } from "../worker/validate";
 import { GuideLines, SoundToggle } from "./GuideLines";
 import { ScanFan } from "./ScanPage";
-import { depositsSol, liquidationSol, shortWallet, solText, usdText } from "./scanText";
+import { depositsSol, shortWallet, solText, usdText } from "./scanText";
 import type { ScanResult } from "./scanTypes";
 import { sleep } from "./util";
 
@@ -89,15 +89,12 @@ export default function BatchScan() {
   }, []);
 
   const done = lines.filter((l) => l.scan).map((l) => l.scan!);
-  const priced = done.every((s) => s.solUsd);
   const total = {
     tokens: done.reduce((n, s) => n + s.tokens, 0),
     noMarket: done.reduce((n, s) => n + s.noMarket.count, 0),
     noMarketSol: depositsSol(done.reduce((n, s) => n + s.noMarket.depositsLamports, 0)),
     memes: done.reduce((n, s) => n + s.memes.count, 0),
     memesUsd: done.reduce((n, s) => n + s.memes.saleUsd, 0),
-    sellSol: done.reduce((n, s) => n + (liquidationSol(s) ?? 0), 0),
-    sellUsd: done.reduce((n, s) => n + s.saleUsd, 0),
     // Every wallet's tokens in one fan: the ones with a market first, then the rest.
     rays: done.flatMap((s) => s.rays).sort((a, b) => b - a),
   };
@@ -111,8 +108,7 @@ export default function BatchScan() {
           </a>
         </h1>
         <p className="tag">
-          Scan several wallets at once: what their tokens would sell for, their memecoins, and the ones with no market
-          left.
+          Scan several wallets at once: their memecoins, and the tokens with no market left.
         </p>
       </header>
 
@@ -144,18 +140,16 @@ export default function BatchScan() {
               <tr>
                 <th>Wallet</th>
                 <th>Tokens</th>
-                <th>No real market</th>
                 <th>Memecoins</th>
-                <th>Sell everything</th>
+                <th>No real market</th>
                 <th>
-                  <span className="sr-only">Next</span>
+                  <span className="sr-only">Clean</span>
                 </th>
               </tr>
             </thead>
             <tbody>
               {lines.map((l) => {
                 const s = l.scan;
-                const liq = s ? liquidationSol(s) : null;
                 return (
                   <tr key={l.wallet}>
                     <td>
@@ -167,20 +161,21 @@ export default function BatchScan() {
                       <>
                         <td>{s.tokens}</td>
                         <td>
-                          {s.noMarket.count}
-                          <div className="muted small">{solText(depositsSol(s.noMarket.depositsLamports))} SOL locked</div>
-                        </td>
-                        <td>
                           {s.memes.count}
                           <div className="muted small">≈ {usdText(s.memes.saleUsd)}</div>
                         </td>
-                        <td>{liq === null ? `≈ ${usdText(s.saleUsd)}` : `≈ ${solText(liq)} SOL`}</td>
                         <td>
-                          <a href={`/?wallet=${l.wallet}`}>Autopsy</a>
+                          {s.noMarket.count}
+                          <div className="muted small">{solText(depositsSol(s.noMarket.depositsLamports))} SOL locked</div>
+                        </td>
+                        <td className="small">
+                          <a href={`/?wallet=${l.wallet}&mode=memes`}>Memecoins</a>
+                          <br />
+                          <a href={`/?wallet=${l.wallet}`}>Dead tokens</a>
                         </td>
                       </>
                     ) : (
-                      <td colSpan={5} className="muted small">
+                      <td colSpan={4} className="muted small">
                         {l.state === "waiting"
                           ? "Waiting"
                           : l.state === "scanning"
@@ -200,23 +195,22 @@ export default function BatchScan() {
                   <td>All {done.length}</td>
                   <td>{total.tokens}</td>
                   <td>
-                    {total.noMarket}
-                    <div className="muted small">{solText(total.noMarketSol)} SOL locked</div>
-                  </td>
-                  <td>
                     {total.memes}
                     <div className="muted small">≈ {usdText(total.memesUsd)}</div>
                   </td>
-                  <td>{priced ? `≈ ${solText(total.sellSol)} SOL` : `≈ ${usdText(total.sellUsd)}`}</td>
+                  <td>
+                    {total.noMarket}
+                    <div className="muted small">{solText(total.noMarketSol)} SOL locked</div>
+                  </td>
                   <td />
                 </tr>
               </tfoot>
             )}
           </table>
           <p className="small">
-            No real market: under $1,000 of liquidity, with the SOL locked in those tokens' accounts. Sell everything:
-            every token sold into the liquidity it has, plus the SOL back from closing every account. Estimates from
-            CoinGecko data; the autopsy gets real quotes and judges which tokens are dead.
+            Memecoins by CoinGecko's categories, with what they might sell for in the liquidity they have. No real
+            market: under $1,000 of liquidity, with the SOL locked in those tokens' accounts. Estimates from CoinGecko
+            data; pristine gets real quotes before selling anything, and judges which tokens are dead from their trading.
           </p>
           <p>
             To clean them, <a href="/">connect Phantom</a> as the first wallet. When it's done, switch account in Phantom

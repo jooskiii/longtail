@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { isPubkey } from "../worker/validate";
 import { GuideLines, SoundToggle } from "./GuideLines";
-import { depositsSol, liquidationSol, shortWallet, solText, usdText } from "./scanText";
+import { depositsSol, shortWallet, solText, usdText } from "./scanText";
 import type { ScanResult } from "./scanTypes";
 
 const COLOURS = ["#82daff", "#f9e471", "#86d59c", "#fbb6ec", "#efbc6b", "#f8ac9e", "#cebeef"];
@@ -72,7 +72,6 @@ export default function ScanPage({ wallet }: { wallet: string }) {
     else setError("That isn't a valid Solana address.");
   };
 
-  const liq = scan ? liquidationSol(scan) : null;
   return (
     <main className="scan">
       <header>
@@ -80,8 +79,8 @@ export default function ScanPage({ wallet }: { wallet: string }) {
           <a href="/" className="home">pristine</a>
         </h1>
         <p className="tag">
-          A quick scan of {valid ? <code>{shortWallet(wallet)}</code> : "a wallet"}: what its tokens would sell for, its
-          memecoins, and the ones with no market left.
+          A quick scan of {valid ? <code>{shortWallet(wallet)}</code> : "a wallet"}: its memecoins, and the tokens with no
+          market left.
         </p>
       </header>
 
@@ -105,15 +104,6 @@ export default function ScanPage({ wallet }: { wallet: string }) {
 
           <div className="scan-cards">
             <section className="scan-card">
-              <h2>Sell everything</h2>
-              <p className="big">{liq === null ? `≈ ${usdText(scan.saleUsd)}` : `≈ ${solText(liq)} SOL`}</p>
-              <p className="small">
-                ≈ {usdText(scan.saleUsd)} from selling every token into the liquidity it has, plus{" "}
-                {solText(depositsSol(scan.depositsLamports))} SOL back from closing {scan.tokens + scan.emptyAccounts}{" "}
-                accounts. CoinGecko lists the tokens at {usdText(scan.listedUsd)}.
-              </p>
-            </section>
-            <section className="scan-card">
               <h2>Memecoins</h2>
               <p className="big">≈ {usdText(scan.memes.saleUsd)}</p>
               <p className="small">
@@ -121,6 +111,9 @@ export default function ScanPage({ wallet }: { wallet: string }) {
                 at {usdText(scan.memes.listedUsd)}.
                 {scan.memes.unchecked > 0 && ` ${scan.memes.unchecked} smaller tokens weren't checked.`}
               </p>
+              <a className="button" href={`/?wallet=${wallet}&mode=memes`}>
+                Dump the memecoins
+              </a>
             </section>
             <section className="scan-card">
               <h2>No real market</h2>
@@ -128,25 +121,24 @@ export default function ScanPage({ wallet }: { wallet: string }) {
                 {scan.noMarket.count} of {scan.tokens}
               </p>
               <p className="small">
-                Tokens with under $1,000 of liquidity. CoinGecko lists them at {usdText(scan.noMarket.listedUsd)}; they'd
-                sell for ≈ {usdText(scan.noMarket.saleUsd)}. {solText(depositsSol(scan.noMarket.depositsLamports))} SOL is
-                locked in their accounts.
+                Tokens with under $1,000 of liquidity, so likely dead: the autopsy checks their trading.{" "}
+                {solText(depositsSol(scan.noMarket.depositsLamports))} SOL is locked in their accounts.
               </p>
+              <a className="button" href={`/?wallet=${wallet}`}>
+                Clear the dead tokens
+              </a>
             </section>
           </div>
 
           <div className="actions">
-            <a className="button primary" href={`/?wallet=${wallet}`}>
-              Run the full autopsy
-            </a>
             <button type="button" onClick={copy}>
               {copied ? "Link copied" : "Copy link"}
             </button>
           </div>
           <p className="small">
-            Scanned {new Date(scan.scannedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. Sale
-            estimates treat each token as sold at once into its pools' liquidity, before fees; the full autopsy gets real
-            quotes and judges which tokens are dead from their trading.
+            Scanned {new Date(scan.scannedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. The
+            memecoin estimate treats each one as sold at once into its pools' liquidity, before fees; pristine gets real
+            quotes from Jupiter before anything is sold, and judges which tokens are dead from their trading.
             {scan.partial && " This wallet is large, so part of it wasn't scanned."}
           </p>
         </>

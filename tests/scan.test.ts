@@ -1,5 +1,5 @@
-import { saleEstimate } from "../worker/scan.ts";
-import { scanSummary, solText, usdText } from "../src/scanText.ts";
+import { saleEstimate, scanSummary, solText, usdText } from "../src/scanText.ts";
+import { fromCoinCategories, fromGtCategories } from "../src/memes.ts";
 
 let fail = 0;
 const check = (name: string, ok: boolean, got: unknown) => {
@@ -20,10 +20,18 @@ check("sol small", solText(0.12345) === "0.1235", solText(0.12345));
 
 const summary = scanSummary({
   wallet: "x", scannedAt: "", solUsd: 100, tokens: 3, nonFungible: 0, emptyAccounts: 1, depositsLamports: 8_000_000,
-  listedUsd: 12, saleUsd: 10, memes: { count: 1, listedUsd: 5, saleUsd: 4, unchecked: 0 },
-  noMarket: { count: 2, listedUsd: 2, saleUsd: 0, depositsLamports: 4_000_000 }, rays: [1, 0, 0], partial: false,
+  memes: { count: 1, listedUsd: 5, saleUsd: 4, unchecked: 0 },
+  noMarket: { count: 2, depositsLamports: 4_000_000 }, rays: [1, 0, 0], partial: false,
 });
-check("summary", summary === "Sell everything: ≈ 0.1080 SOL. Memecoins: 1, worth ≈ $4.00. No real market: 2 of 3 tokens, 0.0040 SOL locked in their accounts.", summary);
+check("summary", summary === "Memecoins: 1, worth ≈ $4.00. No real market: 2 of 3 tokens, 0.0040 SOL locked in their accounts.", summary);
+
+// Memecoins need positive evidence from CoinGecko's categories.
+check("listed meme", fromCoinCategories(["Solana Ecosystem", "Meme", "Dog-Themed"]).meme, fromCoinCategories(["Meme"]));
+check("listed meme names the category", fromCoinCategories(["Solana Meme"]).because === "CoinGecko lists it under Solana Meme", fromCoinCategories(["Solana Meme"]));
+check("listed, not meme", !fromCoinCategories(["Stablecoins", "Solana Ecosystem"]).meme, null);
+check("unlisted pump.fun", fromGtCategories(["pump-fun"], ["Pump.fun"]).meme, null);
+check("unlisted, not meme", !fromGtCategories(["defi"], ["DeFi"]).meme, null);
+check("junk category values ignored", !fromCoinCategories([null, 3, { meme: 1 }]).meme, null);
 
 if (fail) {
   console.error(`scan: ${fail} failed`);

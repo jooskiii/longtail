@@ -1,11 +1,11 @@
-import { coingecko } from "./coingecko";
+import { coinCategories, coingecko } from "./coingecko";
 import type { AppEnv } from "./env";
 import { badRequest, cached, json } from "./http";
 import { buildSellToSol } from "./jupiter";
 import { rpcProxy } from "./rpc";
 import { scanApi, scanPage } from "./scanPage";
 import { recordApi, statsApi } from "./stats";
-import { intInRange, isPubkey } from "./validate";
+import { intInRange, isCoinId, isPubkey } from "./validate";
 
 const SOLANA = "/onchain/networks/solana";
 const MAX_TRADE_WINDOW_SECONDS = 30 * 24 * 60 * 60; // CoinGecko's limit for trades/range
@@ -21,6 +21,7 @@ const TTL = {
   trades: 600,
   liquidityEvents: 3600,
   stats: 30,
+  coinCategories: 86_400,
 } as const;
 
 // The counter's storage: a Durable Object class has to be exported from the Worker's entry point.
@@ -70,6 +71,14 @@ async function route(request: Request, url: URL, env: AppEnv, ctx: ExecutionCont
   if (request.method !== "GET") return json({ error: "Use GET" }, 405);
   if (url.pathname === "/api/stats") return cached(request, ctx, TTL.stats, () => statsApi(env));
   if (url.pathname === "/api/swap/build") return buildSellToSol(url, env);
+
+  // /api/coin/{coingecko id}/categories: is a listed coin a memecoin? ("Dump memecoins", src/memes.ts)
+  const coin = url.pathname.match(/^\/api\/coin\/([^/]+)\/categories$/);
+  if (coin) {
+    const id = decodeURIComponent(coin[1]);
+    if (!isCoinId(id)) return badRequest("Not a CoinGecko coin id");
+    return cached(request, ctx, TTL.coinCategories, () => coinCategories(env, id));
+  }
 
   // /api/{wallet|token|pool}/{address}/{resource}
   const match = url.pathname.match(/^\/api\/(wallet|token|pool)\/([^/]+)\/([a-z-]+)$/);

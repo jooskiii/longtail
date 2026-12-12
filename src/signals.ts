@@ -2,6 +2,7 @@
 // routes (/api/token/{mint}/pools, /ohlcv, /info). The GeckoTerminal score is
 // only fetched when it could decide a Dead verdict.
 import { needsGtScore, type Signals } from "./classify";
+import { fromCoinCategories, fromGtCategories, type MemeEvidence } from "./memes";
 import { mapLimit, sleep } from "./util";
 import { needsOlderPage, volumeStats } from "./volume";
 
@@ -81,6 +82,45 @@ export async function fetchSignals(
     const gt = needsGtScore(partial) ? await gtTransaction(mint) : null;
     out.set(mint, { ...partial, gtTransaction: gt, mintAuthority: mintAuthority.has(mint) ? mintAuthority.get(mint)! : null });
     onProgress(++done, mints.length);
+  });
+  return out;
+}
+
+/**
+ * Memecoin evidence for each token (src/memes.ts), a few at a time. `coinIds` maps a mint
+ * to its CoinGecko coin id where CoinGecko lists it; both lookups are cached a day or more.
+ */
+export async function fetchMemes(
+  mints: string[],
+  coinIds: Map<string, string | null>,
+  concurrency = 4,
+): Promise<Map<string, MemeEvidence | null>> {
+  const byCoin = new Map<string, Promise<MemeEvidence | null>>();
+  const coin = (id: string) => {
+    if (!byCoin.has(id)) {
+      byCoin.set(
+        id,
+        get(`/api/coin/${encodeURIComponent(id)}/categories`).then(({ body }) => {
+          const cats = (body as { categories?: unknown } | null)?.categories;
+          return Array.isArray(cats) ? fromCoinCategories(cats) : null;
+        }),
+      );
+    }
+    return byCoin.get(id)!;
+  };
+  const out = new Map<string, MemeEvidence | null>();
+  await mapLimit(mints, concurrency, async (mint) => {
+    const id = coinIds.get(mint);
+    if (id) {
+      out.set(mint, await coin(id));
+      return;
+    }
+    const { body } = await get(`/api/token/${mint}/info`);
+    const a = (body as { data?: { attributes?: { gt_category_ids?: unknown; categories?: unknown } } } | null)?.data?.attributes;
+    out.set(
+      mint,
+      Array.isArray(a?.gt_category_ids) ? fromGtCategories(a.gt_category_ids, Array.isArray(a.categories) ? a.categories : []) : null,
+    );
   });
   return out;
 }

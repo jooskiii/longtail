@@ -6,6 +6,8 @@ Solana wallet cleaner for the CoinGecko × Superteam hackathon (deadline 15 Dec 
 - `worker/`: the proxy. Holds COINGECKO_API_KEY, JUPITER_API_KEY, SOLANA_RPC_URL.
 - `docs/DEPLOY.md`: one-time setup runbook.
 
+Two jobs: rug removal (dead tokens, `src/classify.ts`) and dumping memecoins (CoinGecko's categories, `src/memes.ts`; positive evidence only, no category data means left alone).
+
 Scope: fungible tokens only. NFTs (0 decimals, supply 1) and collectibles (0 decimals, supply > 1, no CoinGecko data) are counted and set aside, never classified or cleaned up. Rules live in `src/scope.ts`.
 
 ## Commands
