@@ -60,7 +60,7 @@ p {
 
 /* "pristine. oneshot wallet cleaner": the name, then the line a little smaller on the same baseline. */
 .tagline {
-  font-size: 40px;
+  font-size: 32px;
   letter-spacing: -0.01em;
 }
 
@@ -902,8 +902,8 @@ footer {
 
   .tagline {
     display: block;
-    font-size: 32px;
-    line-height: 36px;
+    font-size: 26px;
+    line-height: 30px;
   }
 
   .stats dl {
