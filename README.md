@@ -52,7 +52,7 @@ The review also puts CoinGecko's listed value next to Jupiter's live sale price.
 - Many tokens are packed into each transaction, and up to 20 transactions go into one approval. Phantom adds its own safety checks to each transaction and warns when there's no room for them, so transactions are kept under 950 bytes (Phantom flagged everything from about 1,000).
 - Every transaction is simulated while planning and again just before signing; anything that would fail is left out. A token whose sale fails is only burned if it was worth under 0.001 SOL; otherwise it's kept and reported.
 - Transactions without a sale go first, so a wallet with almost no SOL gets deposits back before any sale needs some.
-- Tested on a real junk wallet: 71 dead tokens cleaned in 2 approvals, every account closed, about 0.138 SOL recovered. Phantom currently shows a warning on any request that batches several transactions; a review with Phantom is under way. Details: [docs/batching.md](docs/batching.md).
+- Tested on a real junk wallet: 71 dead tokens cleaned in 2 approvals, every account closed, about 0.138 SOL recovered. While Phantom was reviewing the domain it showed a warning on any request that batches several transactions; that review has since finished. Details: [docs/batching.md](docs/batching.md).
 
 ## Shareable scan
 
