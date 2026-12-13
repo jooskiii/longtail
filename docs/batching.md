@@ -79,7 +79,7 @@ With every transaction under the cap, a sign-only batch of the first N planned t
 | 1 real transaction (7 burns, 876 bytes) | yellow only |
 | 2, 4, 8, 12, 16, 20 real transactions (largest 916–947 bytes) | **red** |
 
-Two burn-only transactions that are each clean alone are flagged together. So Phantom flags any multi-transaction request whose transactions change state, which is the one-approval design itself. Still to check: whether `signAndSendAllTransactions` behaves the same (the size probes used sign-only requests), other wallets, and Phantom's dApp review.
+Two burn-only transactions that are each clean alone are flagged together. So Phantom flags any multi-transaction request whose transactions change state, which is the one-approval design itself. Phantom's dApp review settled it: once the domain was reviewed (December 2026), the same batched approval showed a clean prompt. Still to check: other wallets.
 
 ### Full real cleanup under the cap (7 Dec 2026, warnings clicked through)
 
